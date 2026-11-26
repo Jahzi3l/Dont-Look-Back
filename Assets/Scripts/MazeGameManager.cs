@@ -19,7 +19,12 @@ public class MazeGameManager : MonoBehaviour
     public int gridH = 33;
     public float cell = 2f;
     public float spawnMinFrac = 0.35f;
-    public float spawnMaxFrac = 0.85f;
+    
+    [Header("出口")]
+    public float exitPathMin = 45f;
+    public float exitPathMax = 70f;
+    public float exitRepeatMinDist = 14f;
+public float spawnMaxFrac = 0.85f;
 
     [Header("地图结构")]
     public int loopDoorCount = 40;
@@ -109,7 +114,7 @@ public class MazeGameManager : MonoBehaviour
         StartNewGame();
     }
 
-    void StartNewGame()
+void StartNewGame()
     {
         HasLost = false;
         HasWon = false;
@@ -126,16 +131,17 @@ public class MazeGameManager : MonoBehaviour
         heartShake = 0f;
         hurtFloat = 0f;
 
-        PickExit();
-
+        Vector3 spawn = startPos;
         if (player != null)
         {
             player.controllable = true;
-            Vector3 spawn = PickRandomSpawn();
+            spawn = PickSpawnCell();
             Quaternion facing = Quaternion.Euler(0f, Random.Range(0, 4) * 90f, 0f);
             player.SetStart(spawn, facing);
             startPos = spawn;
         }
+
+        PickExit(spawn);
 
         SpawnChasers();
         if (player != null) MazeChaser.RebuildField(player.transform.position);
@@ -149,21 +155,169 @@ public class MazeGameManager : MonoBehaviour
         SetPlayerTint(0f);
     }
 
-    // ===== 出口 =====
-    void PickExit()
+    int[,] exitDistField;
+
+    int[,] BuildDistanceFrom(int sx, int sy)
     {
         bool[,] open = MazeChaser.OpenGrid;
+        int[,] d = new int[gridW, gridH];
+        for (int x = 0; x < gridW; x++)
+            for (int y = 0; y < gridH; y++)
+                d[x, y] = -1;
+
+        Queue<int> q = new Queue<int>();
+        d[sx, sy] = 0;
+        q.Enqueue(sx * gridH + sy);
+        int[] dxs = new int[] { 1, -1, 0, 0 };
+        int[] dys = new int[] { 0, 0, 1, -1 };
+        while (q.Count > 0)
+        {
+            int id = q.Dequeue();
+            int cx = id / gridH;
+            int cy = id % gridH;
+            for (int i = 0; i < 4; i++)
+            {
+                int nx = cx + dxs[i];
+                int ny = cy + dys[i];
+                if (nx < 0 || ny < 0 || nx >= gridW || ny >= gridH) continue;
+                if (!open[nx, ny]) continue;
+                if (d[nx, ny] >= 0) continue;
+                d[nx, ny] = d[cx, cy] + 1;
+                q.Enqueue(nx * gridH + ny);
+            }
+        }
+        return d;
+    }
+
+    float PathDistanceToExit()
+    {
+        if (player == null) return 0f;
+        if (exitDistField == null) return Vector3.Distance(player.transform.position, exitPos);
+        Vector3 p = player.transform.position;
+        int px = Mathf.Clamp(Mathf.RoundToInt((p.x - cell * 0.5f) / cell), 0, gridW - 1);
+        int py = Mathf.Clamp(Mathf.RoundToInt((p.z - cell * 0.5f) / cell), 0, gridH - 1);
+        int d = exitDistField[px, py];
+        if (d < 0) return Vector3.Distance(p, exitPos);
+        return d * cell;
+    }
+
+    // ===== 出口 =====
+void PickExit(Vector3 spawnWorld)
+    {
+        bool[,] open = MazeChaser.OpenGrid;
+
+        int sx = Mathf.Clamp(Mathf.RoundToInt((spawnWorld.x - cell * 0.5f) / cell), 0, gridW - 1);
+        int sy = Mathf.Clamp(Mathf.RoundToInt((spawnWorld.z - cell * 0.5f) / cell), 0, gridH - 1);
+        if (!open[sx, sy])
+        {
+            bool found = false;
+            for (int r = 1; r <= 4 && !found; r++)
+            {
+                for (int dx = -r; dx <= r && !found; dx++)
+                {
+                    for (int dy = -r; dy <= r && !found; dy++)
+                    {
+                        int nx = sx + dx, ny = sy + dy;
+                        if (nx < 0 || ny < 0 || nx >= gridW || ny >= gridH) continue;
+                        if (open[nx, ny]) { sx = nx; sy = ny; found = true; }
+                    }
+                }
+            }
+            if (!found) return;
+        }
+
+        int[,] dist = new int[gridW, gridH];
+        for (int x = 0; x < gridW; x++)
+            for (int y = 0; y < gridH; y++)
+                dist[x, y] = -1;
+
+        Queue<int> q = new Queue<int>();
+        dist[sx, sy] = 0;
+        q.Enqueue(sx * gridH + sy);
+        int[] dxs = new int[] { 1, -1, 0, 0 };
+        int[] dys = new int[] { 0, 0, 1, -1 };
+        while (q.Count > 0)
+        {
+            int id = q.Dequeue();
+            int cx = id / gridH;
+            int cy = id % gridH;
+            for (int i = 0; i < 4; i++)
+            {
+                int nx = cx + dxs[i];
+                int ny = cy + dys[i];
+                if (nx < 0 || ny < 0 || nx >= gridW || ny >= gridH) continue;
+                if (!open[nx, ny]) continue;
+                if (dist[nx, ny] >= 0) continue;
+                dist[nx, ny] = dist[cx, cy] + 1;
+                q.Enqueue(nx * gridH + ny);
+            }
+        }
+
+        float minPath = Mathf.Max(0f, exitPathMin);
+        float maxPath = Mathf.Max(minPath + cell, exitPathMax);
+        float repeatDist = Mathf.Max(0f, exitRepeatMinDist);
+
         List<int> pool = new List<int>();
+        List<int> inBand = new List<int>();
         for (int x = 1; x < gridW - 1; x++)
         {
             for (int y = 1; y < gridH - 1; y++)
             {
-                if (!open[x, y]) continue;
+                if (!open[x, y] || dist[x, y] < 0) continue;
+                float path = dist[x, y] * cell;
+                if (path < minPath || path > maxPath) continue;
+                inBand.Add(x * gridH + y);
                 Vector3 c = CellCenter(x, y);
-                if (Vector3.Distance(c, lastExitPos) < 14f) continue;
+                if (Vector3.Distance(c, lastExitPos) < repeatDist) continue;
                 pool.Add(x * gridH + y);
             }
         }
+
+        if (pool.Count == 0 && inBand.Count > 0) pool = inBand;
+        if (pool.Count == 0)
+        {
+            float wideMax = maxPath * 1.5f;
+            for (int x = 1; x < gridW - 1; x++)
+            {
+                for (int y = 1; y < gridH - 1; y++)
+                {
+                    if (!open[x, y] || dist[x, y] < 0) continue;
+                    float path = dist[x, y] * cell;
+                    if (path >= minPath * 0.6f && path <= wideMax) pool.Add(x * gridH + y);
+                }
+            }
+        }
+        if (pool.Count == 0)
+        {
+            int best = -1, bx = -1, by = -1;
+            for (int x = 1; x < gridW - 1; x++)
+            {
+                for (int y = 1; y < gridH - 1; y++)
+                {
+                    if (dist[x, y] > best) { best = dist[x, y]; bx = x; by = y; }
+                }
+            }
+            if (bx < 0) return;
+            pool.Add(bx * gridH + by);
+        }
+
+        int pick = pool[Random.Range(0, pool.Count)];
+        int ex = pick / gridH;
+        int ey = pick % gridH;
+        exitPos = new Vector3(ex * cell + cell * 0.5f, 0.06f, ey * cell + cell * 0.5f);
+        lastExitPos = exitPos;
+        exitDistField = BuildDistanceFrom(ex, ey);
+        if (exitMarker != null) exitMarker.position = exitPos;
+        Debug.Log(string.Format("[Maze] 出口：路径 {0:F1} 米，格 ({1},{2})", dist[ex, ey] * cell, ex, ey));
+    }
+
+Vector3 PickSpawnCell()
+    {
+        bool[,] open = MazeChaser.OpenGrid;
+        List<int> pool = new List<int>();
+        for (int x = 2; x < gridW - 2; x++)
+            for (int y = 2; y < gridH - 2; y++)
+                if (open[x, y]) pool.Add(x * gridH + y);
 
         if (pool.Count == 0)
         {
@@ -171,15 +325,12 @@ public class MazeGameManager : MonoBehaviour
                 for (int y = 1; y < gridH - 1; y++)
                     if (open[x, y]) pool.Add(x * gridH + y);
         }
-        if (pool.Count == 0) return;
+        if (pool.Count == 0) return startPos;
 
-        int id = pool[Random.Range(0, pool.Count)];
-        int ex = id / gridH;
-        int ey = id % gridH;
-        exitPos = new Vector3(ex * cell + cell * 0.5f, 0.06f, ey * cell + cell * 0.5f);
-        lastExitPos = exitPos;
-        if (exitMarker != null) exitMarker.position = exitPos;
+        int pick = pool[Random.Range(0, pool.Count)];
+        return CellCenter(pick / gridH, pick % gridH);
     }
+
 
     void EnsureExitFx()
     {
@@ -1029,7 +1180,7 @@ public class MazeGameManager : MonoBehaviour
         smallStyle.normal.textColor = new Color(0.78f, 0.88f, 1f);
         GUI.Label(new Rect(30f, 156f, w - 20f, 26f), "体力 " + Mathf.RoundToInt(sRatio * 100f) + "%  ·  " + sState, smallStyle);
 
-        float exitDist = player != null ? Vector3.Distance(player.transform.position, exitPos) : 0f;
+        float exitDist = PathDistanceToExit();
         smallStyle.normal.textColor = new Color(0.5f, 1f, 0.72f);
         GUI.Label(new Rect(30f, 190f, w - 20f, 26f), "出口 " + Mathf.RoundToInt(exitDist) + " 米", smallStyle);
 

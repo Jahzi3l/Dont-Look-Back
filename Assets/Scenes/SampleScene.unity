@@ -15199,6 +15199,9 @@ MonoBehaviour:
   gridH: 33
   cell: 2
   spawnMinFrac: 0.35
+  exitPathMin: 45
+  exitPathMax: 70
+  exitRepeatMinDist: 14
   spawnMaxFrac: 0.85
   loopDoorCount: 40
   loopDoorMinSpacing: 4
