@@ -10,6 +10,8 @@
 - 被追猎者碰到掉一颗心，并有短暂无敌与击退
 - 紫色传送门随机传送，带冷却与安全距离判定
 - 每局随机出生点，开局不会贴着追猎者
+- 数字键 1/2/3 发动逃生者技能：满体力（回满并锁定 6 秒）、无敌（4 秒免伤）、穿墙（4 秒）
+- 技能共用一条能量槽，每枚金币充 1/3，充满才能发动，发动后清空
 
 ## 操作
 
@@ -17,6 +19,7 @@
 |---|---|
 | W A S D / 方向键 | 移动 |
 | 左 Shift / 右 Shift | 冲刺 |
+| 1 / 2 / 3 | 发动对应技能（能量满时） |
 
 ## 环境
 
@@ -27,11 +30,12 @@
 
 | 路径 | 内容 |
 |---|---|
-| `Assets/Scripts/MazeGameManager.cs` | 迷宫生成、金币、计时、HUD、胜负判定 |
-| `Assets/Scripts/MazePlayerController.cs` | 移动、冲刺与体力、相机跟随 |
+| `Assets/Scripts/MazeGameManager.cs` | 迷宫生成、金币、计时、HUD、技能与能量、胜负判定 |
+| `Assets/Scripts/MazePlayerController.cs` | 移动、冲刺与体力、技能状态、相机跟随 |
 | `Assets/Scripts/MazeChaser.cs` | BFS 流场寻路的追猎者 |
 | `Assets/Scenes/SampleScene.unity` | 主场景 |
 | `Assets/Materials/` | 墙面、地面、金币、玩家、出口材质 |
+| `tools/bump-version.ps1` | 版本号递增、提交、打标签、推送 |
 
 ## 运行
 
@@ -47,10 +51,26 @@
 | 倒计时 | 120 s |
 | 行走 / 冲刺 / 疲劳速度 | 6 / 9 / 4.2 m/s |
 | 体力 | 上限 100，冲刺 -25/s，恢复 +16/s，延迟 0.5 s，疲劳解除阈值 35 |
-| 金币 | 30 枚，+10 s，+40 体力 |
+| 金币 | 30 枚，+10 s，+40 体力，+1/3 能量 |
 | 生命 | 3 颗心 |
 | 追猎者 | 2 只，7.5 m/s，0.3 s 重算一次 BFS |
+| 技能 1 / 2 / 3 | 锁体力 6 s / 无敌 4 s / 穿墙 4 s（消耗：能量清空） |
+| 技能能量 | 3 枚金币充满，三技能共用，发动一次清空 |
 
 ## 版本
 
-v1 —— 首个可玩版本（2026-11-26）
+当前版本：**v4.0**（2026-11-26）
+
+版本规则：小改动递增次版本（v4.1、v4.2……），大版本递增主版本（v5.0……）。每次发版同步打 Git 标签并推送 GitHub；完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+发版命令（在仓库根目录运行）：
+
+```powershell
+# 小改动：4.0 -> 4.1
+.\tools\bump-version.ps1 -Part minor -Note "修复 HUD 闪烁"
+
+# 大版本：4.x -> 5.0
+.\tools\bump-version.ps1 -Part major -Note "新增多人模式"
+```
+
+脚本会自动更新 `VERSION` 和 Unity `bundleVersion`，写入 `CHANGELOG.md`，提交、打附注标签 `vX.Y` 并推送。加 `-NoPush` 则只做本地提交和标签。
