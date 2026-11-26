@@ -1,0 +1,52 @@
+# ===== Unity 生成目录 =====
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Mm]emoryCaptures/
+[Rr]ecordings/
+
+# 崩溃日志
+sysinfo.txt
+crashlytics-build.properties
+
+# ===== IDE / 解决方案 =====
+.vs/
+.idea/
+.vscode/
+.consulo/
+ExportedObj/
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+
+# ===== 打包产物 =====
+*.apk
+*.aab
+*.unitypackage
+*.app
+
+# ===== Addressables =====
+/[Aa]ssets/[Aa]ddressable[Aa]ssets[Dd]ata/*/*.bin*
+
+# ===== 系统 =====
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 保留所有 .meta（Unity 依赖它们建立资源引用）
+!/[Aa]ssets/**/*.meta
