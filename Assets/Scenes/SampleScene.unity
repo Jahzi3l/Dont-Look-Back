@@ -15219,6 +15219,11 @@ MonoBehaviour:
   portalSafeFromChaser: 10
   portalCount: 6
   portalMinSpacing: 15
+  abilityCharges: 3
+  skillStaminaLockSeconds: 6
+  skillInvulnSeconds: 4
+  skillPhaseMaxSeconds: 4
+  skillPhaseSpeed: 8
 --- !u!4 &668997783
 Transform:
   m_ObjectHideFlags: 0

@@ -22,11 +22,20 @@ public class MazePlayerController : MonoBehaviour
     public bool IsSprinting { get; private set; }
     public bool IsFatigued { get; private set; }
 
+    // ---------- 技能状态 ----------
+    public bool IsStaminaLocked { get { return staminaLockTimer > 0f; } }
+    public float StaminaLockLeft { get { return Mathf.Max(0f, staminaLockTimer); } }
+    public bool IsPhasing { get; private set; }
+    public float PhaseLeft { get { return Mathf.Max(0f, phaseTimer); } }
+
     private CharacterController controller;
     private float verticalSpeed;
     private float regenTimer;
     private float shakeTime;
     private float shakeAmp;
+    private float staminaLockTimer;
+    private float phaseTimer;
+    private float phaseMoveSpeed = 8f;
     private Vector3 startPosition;
     private Quaternion startRotation;
 
@@ -55,9 +64,36 @@ public class MazePlayerController : MonoBehaviour
         bool moving = move.sqrMagnitude > 0.001f;
         bool wantSprint = moving && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
 
+        // ---------- 穿墙模式：不走 CharacterController，直接平移，y 轴锁死 ----------
+        if (IsPhasing)
+        {
+            phaseTimer -= Time.deltaTime;
+            if (phaseTimer < 0f) phaseTimer = 0f;
+
+            if (moving)
+            {
+                Quaternion target = Quaternion.LookRotation(move, Vector3.up);
+                transform.rotation = Quaternion.RotateTowards(transform.rotation, target, turnSpeed * Time.deltaTime);
+                Vector3 step = move * phaseMoveSpeed * Time.deltaTime;
+                transform.position += step;
+            }
+
+            IsSprinting = false;
+            return;
+        }
+
         if (IsFatigued && CurrentStamina >= fatigueExit) IsFatigued = false;
 
-        if (wantSprint && !IsFatigued && CurrentStamina > 0f)
+        if (staminaLockTimer > 0f)
+        {
+            // 技能1：体力锁在上限，不消耗、不进疲劳，但冲刺速度照常
+            staminaLockTimer -= Time.deltaTime;
+            CurrentStamina = staminaMax;
+            IsFatigued = false;
+            regenTimer = 0f;
+            IsSprinting = wantSprint;
+        }
+        else if (wantSprint && !IsFatigued && CurrentStamina > 0f)
         {
             IsSprinting = true;
             CurrentStamina -= staminaDrain * Time.deltaTime;
@@ -92,17 +128,67 @@ public class MazePlayerController : MonoBehaviour
         controller.Move(velocity * Time.deltaTime);
     }
 
-public void RestoreStamina(float amount)
+    public void RestoreStamina(float amount)
     {
+        if (IsStaminaLocked) return;
         CurrentStamina = Mathf.Clamp(CurrentStamina + amount, 0f, staminaMax);
     }
 
     public void EmptyStamina()
     {
+        if (IsStaminaLocked) return;
         CurrentStamina = 0f;
         IsSprinting = false;
         IsFatigued = true;
         regenTimer = regenDelay;
+    }
+
+    /// <summary>技能1：立即回满体力，并在指定时间内把体力锁在上限。</summary>
+    public void ActivateStaminaLock(float seconds)
+    {
+        staminaLockTimer = Mathf.Max(staminaLockTimer, seconds);
+        CurrentStamina = staminaMax;
+        IsFatigued = false;
+        regenTimer = 0f;
+    }
+
+    /// <summary>技能3：进入穿墙模式，速度固定，y 不变，直到 GameManager 判定穿完或超时。</summary>
+    public void BeginPhase(float maxSeconds, float speed)
+    {
+        if (IsPhasing) return;
+        IsPhasing = true;
+        phaseTimer = Mathf.Max(0.2f, maxSeconds);
+        phaseMoveSpeed = Mathf.Max(1f, speed);
+        verticalSpeed = 0f;
+        IsSprinting = false;
+    }
+
+    public void EndPhase()
+    {
+        IsPhasing = false;
+        phaseTimer = 0f;
+        verticalSpeed = 0f;
+        if (controller != null)
+        {
+            controller.enabled = false;
+            controller.enabled = true;
+        }
+    }
+
+    /// <summary>瞬间放到指定位置（穿墙超时的安全落点用）。</summary>
+    public void TeleportTo(Vector3 pos)
+    {
+        if (controller != null)
+        {
+            controller.enabled = false;
+            transform.position = pos;
+            controller.enabled = true;
+        }
+        else
+        {
+            transform.position = pos;
+        }
+        verticalSpeed = 0f;
     }
 
     public void Knockback(Vector3 dir, float distance)
@@ -131,6 +217,9 @@ public void RestoreStamina(float amount)
         IsSprinting = false;
         IsFatigued = false;
         regenTimer = 0f;
+        staminaLockTimer = 0f;
+        IsPhasing = false;
+        phaseTimer = 0f;
     }
 
     public void SetStart(Vector3 pos, Quaternion rot)
@@ -140,7 +229,7 @@ public void RestoreStamina(float amount)
         ResetToStart();
     }
 
-void LateUpdate()
+    void LateUpdate()
     {
         if (viewCamera == null) return;
         Vector3 desired = transform.position + cameraOffset;

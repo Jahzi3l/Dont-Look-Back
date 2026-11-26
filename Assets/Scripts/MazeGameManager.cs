@@ -46,6 +46,18 @@ public float spawnMaxFrac = 0.85f;
     public int portalCount = 6;
     public float portalMinSpacing = 15f;
 
+    [Header("逃生者技能")]
+    [Tooltip("吃满几枚金币填满能量槽")]
+    public int abilityCharges = 3;
+    [Tooltip("技能1：体力锁定在上限的秒数")]
+    public float skillStaminaLockSeconds = 6f;
+    [Tooltip("技能2：无敌秒数")]
+    public float skillInvulnSeconds = 4f;
+    [Tooltip("技能3：穿墙最长秒数（兜底防卡墙）")]
+    public float skillPhaseMaxSeconds = 4f;
+    [Tooltip("技能3：穿墙移动速度")]
+    public float skillPhaseSpeed = 8f;
+
 
     public float TimeLeft { get; private set; }
     public float Elapsed { get; private set; }
@@ -55,6 +67,9 @@ public float spawnMaxFrac = 0.85f;
     public bool HasLost { get; private set; }
     public bool HasWon { get; private set; }
     public LoseCause LoseReason { get; private set; }
+    public float AbilityCharge01 { get { return abilityCharge01; } }
+    public bool AbilityFull { get { return abilityCharge01 >= 0.999f; } }
+    public float SkillInvulnLeft { get { return Mathf.Max(0f, skillInvulnTimer); } }
 
     private Transform coinRoot;
     private Transform chaserRoot;
@@ -89,6 +104,16 @@ public float spawnMaxFrac = 0.85f;
     float portalCooldownTimer;
     float portalFlash;
     float portalFxTimer;
+
+    private GUIStyle skillStyle;
+    float abilityCharge01;
+    float skillInvulnTimer;
+    bool phaseSawWall;
+    int phaseStartCx;
+    int phaseStartCy;
+    float phaseFlash;
+    float skillToast;
+    string skillToastText = "";
 
 
     void Awake()
@@ -130,6 +155,12 @@ void StartNewGame()
         hitFlash = 0f;
         heartShake = 0f;
         hurtFloat = 0f;
+        abilityCharge01 = 0f;
+        skillInvulnTimer = 0f;
+        phaseSawWall = false;
+        phaseFlash = 0f;
+        skillToast = 0f;
+        skillToastText = "";
 
         Vector3 spawn = startPos;
         if (player != null)
@@ -152,7 +183,7 @@ void StartNewGame()
         portalFlash = 0f;
         portalFxTimer = 0f;
 
-        SetPlayerTint(0f);
+        SetPlayerTint(Color.white, 0f);
     }
 
     int[,] exitDistField;
@@ -811,6 +842,8 @@ Vector3 PickSpawnCell()
     void ChaseCheck(Vector3 pp)
     {
         if (invulnTimer > 0f) return;
+        if (skillInvulnTimer > 0f) return;
+        if (player != null && player.IsPhasing) return;
         for (int i = 0; i < chasers.Count; i++)
         {
             MazeChaser c = chasers[i];
@@ -850,7 +883,7 @@ Vector3 PickSpawnCell()
         }
     }
 
-    void SetPlayerTint(float k)
+    void SetPlayerTint(Color target, float k)
     {
         if (player == null) return;
         if (playerRenderer == null) playerRenderer = player.GetComponent<Renderer>();
@@ -868,10 +901,144 @@ Vector3 PickSpawnCell()
 
         if (playerBlock == null) playerBlock = new MaterialPropertyBlock();
         playerRenderer.GetPropertyBlock(playerBlock);
-        Color tint = Color.Lerp(Color.white, new Color(1f, 0.2f, 0.16f), Mathf.Clamp01(k));
-        playerBlock.SetColor("_Color", tint);
+        playerBlock.SetColor("_Color", Color.Lerp(Color.white, target, Mathf.Clamp01(k)));
         playerRenderer.SetPropertyBlock(playerBlock);
         playerTintOn = true;
+    }
+
+    void UpdatePlayerTint()
+    {
+        Color tint = Color.white;
+        float k = 0f;
+
+        if (hitFlash > 0f)
+        {
+            k = Mathf.Clamp01(hitFlash / 0.55f);
+            tint = new Color(1f, 0.2f, 0.16f);
+        }
+        else if (skillInvulnTimer > 0f)
+        {
+            k = 0.8f;
+            tint = new Color(1f, 0.85f, 0.25f);
+        }
+        else if (player != null && player.IsPhasing)
+        {
+            k = 0.9f;
+            tint = new Color(0.35f, 0.9f, 1f);
+        }
+        else if (player != null && player.IsStaminaLocked)
+        {
+            k = 0.65f;
+            tint = new Color(0.45f, 1f, 0.65f);
+        }
+
+        SetPlayerTint(tint, k);
+    }
+
+    // ===== 逃生者技能 =====
+
+    void TryUseSkill(int idx)
+    {
+        if (!IsPlaying || player == null) return;
+
+        if (!AbilityFull)
+        {
+            int need = Mathf.Max(1, Mathf.CeilToInt((1f - abilityCharge01) * Mathf.Max(1, abilityCharges)));
+            ShowSkillToast("能量不足 · 还需 " + need + " 枚金币", 1.1f);
+            return;
+        }
+
+        if (idx == 1)
+        {
+            if (player.IsStaminaLocked) { ShowSkillToast("体力锁定中，不必重复", 1f); return; }
+            player.ActivateStaminaLock(skillStaminaLockSeconds);
+            ShowSkillToast("技能1 · 体力全满并锁定 " + skillStaminaLockSeconds.ToString("0") + " 秒", 1.8f);
+        }
+        else if (idx == 2)
+        {
+            if (skillInvulnTimer > 0f) { ShowSkillToast("无敌中，不必重复", 1f); return; }
+            skillInvulnTimer = skillInvulnSeconds;
+            ShowSkillToast("技能2 · 无敌 " + skillInvulnSeconds.ToString("0") + " 秒", 1.8f);
+        }
+        else if (idx == 3)
+        {
+            if (player.IsPhasing) { ShowSkillToast("正在穿墙中", 1f); return; }
+            Vector3 pp = player.transform.position;
+            int cx, cy;
+            MazeChaser.WorldToCell(pp, out cx, out cy);
+            phaseStartCx = cx;
+            phaseStartCy = cy;
+            player.BeginPhase(skillPhaseMaxSeconds, skillPhaseSpeed);
+            phaseSawWall = false;
+            phaseFlash = 0.35f;
+            ShowSkillToast("技能3 · 穿墙启动，完整穿过一堵墙即结束", 1.8f);
+        }
+        else return;
+
+        abilityCharge01 = 0f;
+    }
+
+    void ShowSkillToast(string msg, float seconds)
+    {
+        skillToastText = msg;
+        skillToast = seconds;
+    }
+
+    void UpdatePhaseState()
+    {
+        if (skillInvulnTimer > 0f) skillInvulnTimer -= Time.deltaTime;
+        if (phaseFlash > 0f) phaseFlash -= Time.deltaTime;
+        if (skillToast > 0f) skillToast -= Time.deltaTime;
+
+        if (player == null || !player.IsPhasing) return;
+
+        Vector3 pp = player.transform.position;
+        int gx, gy;
+        bool open = MazeChaser.WorldToCell(pp, out gx, out gy);
+
+        if (!open)
+        {
+            phaseSawWall = true;
+        }
+        else if (phaseSawWall && (gx != phaseStartCx || gy != phaseStartCy))
+        {
+            player.EndPhase();
+            phaseFlash = 0.45f;
+            ShowSkillToast("穿墙完成", 1.1f);
+            return;
+        }
+
+        if (player.IsPhasing && player.PhaseLeft <= 0f)
+        {
+            Vector3 safe = FindNearestOpenCenter(player.transform.position);
+            player.EndPhase();
+            player.TeleportTo(safe);
+            phaseFlash = 0.45f;
+            ShowSkillToast("穿墙超时 · 已送回安全位置", 1.4f);
+        }
+    }
+
+    Vector3 FindNearestOpenCenter(Vector3 world)
+    {
+        int cx, cy;
+        MazeChaser.WorldToCell(world, out cx, out cy);
+        bool[,] grid = MazeChaser.OpenGrid;
+        for (int r = 0; r <= 24; r++)
+        {
+            for (int dx = -r; dx <= r; dx++)
+            {
+                for (int dy = -r; dy <= r; dy++)
+                {
+                    if (Mathf.Abs(dx) != r && Mathf.Abs(dy) != r) continue;
+                    int nx = cx + dx;
+                    int ny = cy + dy;
+                    if (nx < 0 || ny < 0 || nx >= gridW || ny >= gridH) continue;
+                    if (!grid[nx, ny]) continue;
+                    return MazeChaser.CellCenter(nx, ny);
+                }
+            }
+        }
+        return startPos;
     }
 
     void RebuildCoins()
@@ -1006,7 +1173,8 @@ Vector3 PickSpawnCell()
         if (heartShake > 0f) heartShake -= Time.deltaTime;
         if (hurtFloat > 0f) hurtFloat -= Time.deltaTime;
         if (invulnTimer > 0f) invulnTimer -= Time.deltaTime;
-        SetPlayerTint(hitFlash > 0f ? Mathf.Clamp01(hitFlash / 0.55f) : 0f);
+        UpdatePhaseState();
+        UpdatePlayerTint();
 
         if (Input.GetKeyDown(KeyCode.R))
         {
@@ -1017,11 +1185,15 @@ Vector3 PickSpawnCell()
 
         if (!IsPlaying) return;
 
+        if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1)) TryUseSkill(1);
+        if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)) TryUseSkill(2);
+        if (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3)) TryUseSkill(3);
+
         if (portalCooldownTimer > 0f) portalCooldownTimer -= Time.deltaTime;
         if (portalFlash > 0f) portalFlash -= Time.deltaTime;
         if (portalFxTimer > 0f) portalFxTimer -= Time.deltaTime;
         AnimatePortals();
-        CheckPortals();
+        if (player == null || !player.IsPhasing) CheckPortals();
 
         if (player != null && player.transform.position.y < -3f)
         {
@@ -1060,6 +1232,7 @@ Vector3 PickSpawnCell()
                     CoinsCollected++;
                     TimeLeft += coinBonus;
                     player.RestoreStamina(coinStaminaRestore);
+                    abilityCharge01 = Mathf.Min(1f, abilityCharge01 + 1f / Mathf.Max(1, abilityCharges));
                     pickupFlash = 0.8f;
                     respawnTimer = 1.2f;
                 }
@@ -1124,6 +1297,11 @@ Vector3 PickSpawnCell()
         heartStyle.fontStyle = FontStyle.Bold;
         heartStyle.alignment = TextAnchor.MiddleLeft;
 
+        skillStyle = new GUIStyle(GUI.skin.label);
+        skillStyle.font = uiFont;
+        skillStyle.fontSize = 14;
+        skillStyle.alignment = TextAnchor.MiddleCenter;
+
         uiReady = true;
     }
 
@@ -1135,7 +1313,7 @@ Vector3 PickSpawnCell()
 
         float w = 300f;
         GUI.color = new Color(0f, 0f, 0f, 0.45f);
-        GUI.DrawTexture(new Rect(16f, 16f, w, 226f), white);
+        GUI.DrawTexture(new Rect(16f, 16f, w, 340f), white);
         GUI.color = Color.white;
 
         Color timeColor = Color.white;
@@ -1184,10 +1362,71 @@ Vector3 PickSpawnCell()
         smallStyle.normal.textColor = new Color(0.5f, 1f, 0.72f);
         GUI.Label(new Rect(30f, 190f, w - 20f, 26f), "出口 " + Mathf.RoundToInt(exitDist) + " 米", smallStyle);
 
+        float charge = Mathf.Clamp01(abilityCharge01);
+        int chargeSlots = Mathf.Max(1, abilityCharges);
+        smallStyle.normal.textColor = new Color(0.85f, 0.8f, 1f);
+        GUI.Label(new Rect(30f, 216f, w - 20f, 24f),
+            "能量 " + Mathf.RoundToInt(charge * 100f) + "%" + (AbilityFull ? "  ·  可发动技能" : ""), smallStyle);
+
+        for (int i = 0; i < chargeSlots; i++)
+        {
+            float seg = Mathf.Clamp01(charge * chargeSlots - i);
+            Rect sg = new Rect(32f + i * 72f, 242f, 66f, 14f);
+            GUI.color = new Color(1f, 1f, 1f, 0.28f);
+            GUI.DrawTexture(sg, white);
+            if (seg > 0f)
+            {
+                GUI.color = AbilityFull ? new Color(1f, 0.84f, 0.3f) : new Color(0.35f, 0.78f, 1f);
+                GUI.DrawTexture(new Rect(sg.x, sg.y, sg.width * seg, sg.height), white);
+            }
+            GUI.color = Color.white;
+        }
+
+        string[] skillNames = new string[] { "1 满体力", "2 无敌", "3 穿墙" };
+        for (int i = 0; i < 3; i++)
+        {
+            bool on = false;
+            if (player != null)
+            {
+                if (i == 0 && player.IsStaminaLocked) on = true;
+                if (i == 1 && skillInvulnTimer > 0f) on = true;
+                if (i == 2 && player.IsPhasing) on = true;
+            }
+
+            Rect sr = new Rect(30f + i * 86f, 264f, 82f, 26f);
+            Color bg = new Color(1f, 1f, 1f, 0.16f);
+            if (on) bg = new Color(0.3f, 0.9f, 1f, 0.42f);
+            else if (AbilityFull) bg = new Color(1f, 0.85f, 0.3f, 0.30f);
+            GUI.color = bg;
+            GUI.DrawTexture(sr, white);
+            GUI.color = new Color(1f, 1f, 1f, 0.35f);
+            GUI.DrawTexture(new Rect(sr.x, sr.y, sr.width, 1f), white);
+            GUI.DrawTexture(new Rect(sr.x, sr.yMax - 1f, sr.width, 1f), white);
+            GUI.color = Color.white;
+
+            if (on) skillStyle.normal.textColor = Color.white;
+            else if (AbilityFull) skillStyle.normal.textColor = new Color(1f, 0.94f, 0.7f);
+            else skillStyle.normal.textColor = new Color(0.78f, 0.78f, 0.84f);
+            GUI.Label(sr, skillNames[i], skillStyle);
+        }
+
+        if (player != null)
+        {
+            string buffLine = "";
+            if (skillInvulnTimer > 0f) buffLine = "无敌 " + skillInvulnTimer.ToString("0.0") + " 秒";
+            else if (player.IsPhasing) buffLine = "穿墙 " + player.PhaseLeft.ToString("0.0") + " 秒";
+            else if (player.IsStaminaLocked) buffLine = "体力锁定 " + player.StaminaLockLeft.ToString("0.0") + " 秒";
+            if (buffLine.Length > 0)
+            {
+                smallStyle.normal.textColor = new Color(0.55f, 0.95f, 1f);
+                GUI.Label(new Rect(30f, 294f, w - 20f, 24f), buffLine, smallStyle);
+            }
+        }
+
         if (pickupFlash > 0f)
         {
             smallStyle.normal.textColor = new Color(0.4f, 1f, 0.5f, Mathf.Clamp01(pickupFlash / 0.8f));
-            GUI.Label(new Rect(30f, 252f, 320f, 30f), "+" + coinBonus.ToString("0") + " 秒  ·  +" + coinStaminaRestore.ToString("0") + " 体力", smallStyle);
+            GUI.Label(new Rect(30f, 366f, 340f, 30f), "+" + coinBonus.ToString("0") + " 秒  ·  +" + coinStaminaRestore.ToString("0") + " 体力  ·  能量 +" + (100f / Mathf.Max(1, abilityCharges)).ToString("0") + "%", smallStyle);
         }
 
         if (hurtFloat > 0f)
@@ -1203,6 +1442,21 @@ Vector3 PickSpawnCell()
             GUI.color = Color.white;
         }
 
+
+        if (phaseFlash > 0f)
+        {
+            GUI.color = new Color(0.35f, 0.85f, 1f, Mathf.Clamp01(phaseFlash / 0.45f) * 0.22f);
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), white);
+            GUI.color = Color.white;
+        }
+
+        if (skillToast > 0f)
+        {
+            smallStyle.alignment = TextAnchor.MiddleCenter;
+            smallStyle.normal.textColor = new Color(1f, 0.95f, 0.7f, Mathf.Clamp01(skillToast / 1.4f));
+            GUI.Label(new Rect(0f, Screen.height * 0.78f, Screen.width, 30f), skillToastText, smallStyle);
+            smallStyle.alignment = TextAnchor.MiddleLeft;
+        }
 
         if (portalFlash > 0f)
         {
