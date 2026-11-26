@@ -21,10 +21,14 @@ public class MazeGameManager : MonoBehaviour
     public float spawnMinFrac = 0.35f;
     public float spawnMaxFrac = 0.85f;
 
+    [Header("地图结构")]
+    public int loopDoorCount = 40;
+    public float loopDoorMinSpacing = 4f;
+
     public int playerHearts = 3;
     public float chaserSpeed = 7.5f;
     public float chaserHitRadius = 1.15f;
-    public float chaserStunSeconds = 1.5f;
+    public float chaserStunSeconds = 2f;
     public float hurtInvuln = 0.8f;
     public float knockbackDistance = 2f;
     public float chaserSpawnMinPlayerDist = 24f;
@@ -34,6 +38,8 @@ public class MazeGameManager : MonoBehaviour
     public float portalCooldown = 1.1f;
     public float portalMinTravel = 14f;
     public float portalSafeFromChaser = 10f;
+    public int portalCount = 6;
+    public float portalMinSpacing = 15f;
 
 
     public float TimeLeft { get; private set; }
@@ -67,6 +73,10 @@ public class MazeGameManager : MonoBehaviour
     private Renderer playerRenderer;
     private bool playerTintOn;
     private bool uiReady;
+    private bool mazeBraided;
+    private int braidedDoors;
+    private int braidedDeadEnds;
+    private Vector3 lastExitPos = new Vector3(-999f, 0f, -999f);
 
     Transform portalRoot;
     readonly List<Vector3> portalPositions = new List<Vector3>();
@@ -85,8 +95,17 @@ public class MazeGameManager : MonoBehaviour
 
     void Start()
     {
-        if (exitMarker != null) exitPos = exitMarker.position;
         if (player != null) startPos = player.transform.position;
+
+        if (exitMarker != null)
+        {
+            Collider ec = exitMarker.GetComponent<Collider>();
+            if (ec != null) ec.enabled = false;
+            EnsureExitFx();
+        }
+
+        BraidMaze();
+        MazeChaser.ResetGrid();
         StartNewGame();
     }
 
@@ -107,6 +126,8 @@ public class MazeGameManager : MonoBehaviour
         heartShake = 0f;
         hurtFloat = 0f;
 
+        PickExit();
+
         if (player != null)
         {
             player.controllable = true;
@@ -120,7 +141,7 @@ public class MazeGameManager : MonoBehaviour
         if (player != null) MazeChaser.RebuildField(player.transform.position);
 
         RebuildCoins();
-        if (portalRoot == null) BuildPortals();
+        EnsurePortals();
         portalCooldownTimer = 0.6f;
         portalFlash = 0f;
         portalFxTimer = 0f;
@@ -128,7 +149,261 @@ public class MazeGameManager : MonoBehaviour
         SetPlayerTint(0f);
     }
 
+    // ===== 出口 =====
+    void PickExit()
+    {
+        bool[,] open = MazeChaser.OpenGrid;
+        List<int> pool = new List<int>();
+        for (int x = 1; x < gridW - 1; x++)
+        {
+            for (int y = 1; y < gridH - 1; y++)
+            {
+                if (!open[x, y]) continue;
+                Vector3 c = CellCenter(x, y);
+                if (Vector3.Distance(c, lastExitPos) < 14f) continue;
+                pool.Add(x * gridH + y);
+            }
+        }
+
+        if (pool.Count == 0)
+        {
+            for (int x = 1; x < gridW - 1; x++)
+                for (int y = 1; y < gridH - 1; y++)
+                    if (open[x, y]) pool.Add(x * gridH + y);
+        }
+        if (pool.Count == 0) return;
+
+        int id = pool[Random.Range(0, pool.Count)];
+        int ex = id / gridH;
+        int ey = id % gridH;
+        exitPos = new Vector3(ex * cell + cell * 0.5f, 0.06f, ey * cell + cell * 0.5f);
+        lastExitPos = exitPos;
+        if (exitMarker != null) exitMarker.position = exitPos;
+    }
+
+    void EnsureExitFx()
+    {
+        if (exitMarker == null) return;
+        if (exitMarker.Find("ExitBeam") != null) return;
+
+        GameObject beam = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        beam.name = "ExitBeam";
+        beam.transform.SetParent(exitMarker, false);
+        beam.transform.localPosition = new Vector3(0f, 2.4f, 0f);
+        beam.transform.localScale = new Vector3(0.42f, 2.4f, 0.42f);
+        Collider bc = beam.GetComponent<Collider>();
+        if (bc != null) Destroy(bc);
+        Renderer br = beam.GetComponent<Renderer>();
+        if (br != null) br.sharedMaterial = MakeGlowMaterial(new Color(0.22f, 1f, 0.5f), new Color(0.16f, 1f, 0.42f) * 3f);
+    }
+
+    // ===== 地图打环：把死路打通、在中段开捷径 =====
+    void BraidMaze()
+    {
+        if (mazeBraided) return;
+        mazeBraided = true;
+
+        GameObject wallGo = GameObject.Find("MazeRoot/Walls");
+        if (wallGo == null) return;
+        Transform walls = wallGo.transform;
+
+        bool[,] solid = new bool[gridW, gridH];
+        GameObject[,] wallObjs = new GameObject[gridW, gridH];
+        foreach (Transform t in walls)
+        {
+            int gx = Mathf.RoundToInt(t.position.x / cell - 0.5f);
+            int gy = Mathf.RoundToInt(t.position.z / cell - 0.5f);
+            if (gx < 0 || gy < 0 || gx >= gridW || gy >= gridH) continue;
+            solid[gx, gy] = true;
+            wallObjs[gx, gy] = t.gameObject;
+        }
+
+        FillBorderHole(31, 32, wallObjs, solid, walls);
+        FillBorderHole(1, 0, wallObjs, solid, walls);
+
+        bool[,] open = new bool[gridW, gridH];
+        for (int x = 0; x < gridW; x++)
+            for (int y = 0; y < gridH; y++)
+                open[x, y] = !solid[x, y];
+
+        int[] dx = { 1, -1, 0, 0 };
+        int[] dy = { 0, 0, 1, -1 };
+
+        List<int> cand = new List<int>();
+        for (int x = 1; x < gridW - 1; x++)
+        {
+            for (int y = 1; y < gridH - 1; y++)
+            {
+                if (open[x, y]) continue;
+                int n = 0;
+                for (int i = 0; i < 4; i++)
+                {
+                    int nx = x + dx[i];
+                    int ny = y + dy[i];
+                    if (nx < 0 || ny < 0 || nx >= gridW || ny >= gridH) continue;
+                    if (open[nx, ny]) n++;
+                }
+                if (n >= 2) cand.Add(x * gridH + y);
+            }
+        }
+        Shuffle(cand);
+
+        List<int> doors = new List<int>();
+        for (int i = 0; i < cand.Count && doors.Count < loopDoorCount; i++)
+        {
+            int id = cand[i];
+            int x = id / gridH;
+            int y = id % gridH;
+            bool spaced = true;
+            for (int k = 0; k < doors.Count; k++)
+            {
+                int ox = doors[k] / gridH;
+                int oy = doors[k] % gridH;
+                if (Mathf.Abs(ox - x) < loopDoorMinSpacing && Mathf.Abs(oy - y) < loopDoorMinSpacing)
+                {
+                    spaced = false;
+                    break;
+                }
+            }
+            if (!spaced) continue;
+            open[x, y] = true;
+            doors.Add(id);
+        }
+
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int x = 1; x < gridW - 1; x++)
+            {
+                for (int y = 1; y < gridH - 1; y++)
+                {
+                    if (!open[x, y]) continue;
+                    int n = 0;
+                    for (int i = 0; i < 4; i++)
+                    {
+                        int nx = x + dx[i];
+                        int ny = y + dy[i];
+                        if (nx < 0 || ny < 0 || nx >= gridW || ny >= gridH) continue;
+                        if (open[nx, ny]) n++;
+                    }
+                    if (n != 1) continue;
+
+                    int chosen = -1;
+                    int bestLinks = 0;
+                    for (int i = 0; i < 4; i++)
+                    {
+                        int nx = x + dx[i];
+                        int ny = y + dy[i];
+                        if (nx <= 0 || ny <= 0 || nx >= gridW - 1 || ny >= gridH - 1) continue;
+                        if (open[nx, ny]) continue;
+                        int links = 0;
+                        for (int j = 0; j < 4; j++)
+                        {
+                            int ax = nx + dx[j];
+                            int ay = ny + dy[j];
+                            if (ax < 0 || ay < 0 || ax >= gridW || ay >= gridH) continue;
+                            if (open[ax, ay]) links++;
+                        }
+                        if (links < 2) continue;
+                        if (links > bestLinks || (links == bestLinks && Random.value < 0.5f))
+                        {
+                            bestLinks = links;
+                            chosen = nx * gridH + ny;
+                        }
+                    }
+                    if (chosen < 0) continue;
+                    int cx2 = chosen / gridH;
+                    int cy2 = chosen % gridH;
+                    open[cx2, cy2] = true;
+                    doors.Add(chosen);
+                }
+            }
+        }
+
+        for (int i = 0; i < doors.Count; i++)
+        {
+            int x = doors[i] / gridH;
+            int y = doors[i] % gridH;
+            GameObject go = wallObjs[x, y];
+            if (go != null) DestroyImmediate(go);
+        }
+
+        int deadEnds = 0;
+        for (int x = 0; x < gridW; x++)
+        {
+            for (int y = 0; y < gridH; y++)
+            {
+                if (!open[x, y]) continue;
+                int n = 0;
+                for (int i = 0; i < 4; i++)
+                {
+                    int nx = x + dx[i];
+                    int ny = y + dy[i];
+                    if (nx < 0 || ny < 0 || nx >= gridW || ny >= gridH) continue;
+                    if (open[nx, ny]) n++;
+                }
+                if (n <= 1) deadEnds++;
+            }
+        }
+        braidedDoors = doors.Count;
+        braidedDeadEnds = deadEnds;
+    }
+
+    void FillBorderHole(int gx, int gy, GameObject[,] wallObjs, bool[,] solid, Transform walls)
+    {
+        if (gx < 0 || gy < 0 || gx >= gridW || gy >= gridH) return;
+        if (solid[gx, gy]) return;
+
+        Material mat = null;
+        if (walls.childCount > 0)
+        {
+            Renderer sample = walls.GetChild(0).GetComponent<Renderer>();
+            if (sample != null) mat = sample.sharedMaterial;
+        }
+
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        go.name = "W_fill_" + gx + "_" + gy;
+        go.transform.SetParent(walls, false);
+        go.transform.position = new Vector3(gx * cell + cell * 0.5f, 1.25f, gy * cell + cell * 0.5f);
+        go.transform.localScale = new Vector3(cell, 2.5f, cell);
+        if (mat != null) go.GetComponent<Renderer>().sharedMaterial = mat;
+        solid[gx, gy] = true;
+        wallObjs[gx, gy] = go;
+    }
+
+    void Shuffle(List<int> list)
+    {
+        for (int i = list.Count - 1; i > 0; i--)
+        {
+            int j = Random.Range(0, i + 1);
+            int t = list[i];
+            list[i] = list[j];
+            list[j] = t;
+        }
+    }
+
     // ===== 随机传送门 =====
+    void EnsurePortals()
+    {
+        if (portalRoot == null)
+        {
+            BuildPortals();
+            return;
+        }
+        for (int i = 0; i < portalPositions.Count; i++)
+        {
+            if (Vector3.Distance(portalPositions[i], exitPos) < 8f)
+            {
+                BuildPortals();
+                return;
+            }
+            if (player != null && Vector3.Distance(portalPositions[i], player.transform.position) < 7f)
+            {
+                BuildPortals();
+                return;
+            }
+        }
+    }
+
     void BuildPortals()
     {
         if (portalRoot != null) Destroy(portalRoot.gameObject);
@@ -140,29 +415,46 @@ public class MazeGameManager : MonoBehaviour
         portalRoot = root.transform;
 
         bool[,] open = MazeChaser.OpenGrid;
-        int gw = open.GetLength(0);
-        int gh = open.GetLength(1);
-        Vector3 center = new Vector3(gw * cell * 0.5f, 0f, gh * cell * 0.5f);
+        Vector3 spawnPos = player != null ? player.transform.position : startPos;
 
-        for (int x = 0; x < gw; x++)
+        List<int> pool = new List<int>();
+        for (int x = 1; x < gridW - 1; x++)
         {
-            for (int y = 0; y < gh; y++)
+            for (int y = 1; y < gridH - 1; y++)
             {
                 if (!open[x, y]) continue;
-                bool edge = (x == 0 || y == 0 || x == gw - 1 || y == gh - 1);
-                if (!edge) continue;
-
                 Vector3 c = CellCenter(x, y);
-                if (exitMarker != null && Vector3.Distance(c, exitPos) < 6f) continue;
-                if (Vector3.Distance(c, center) < 4f) continue;
+                if (Vector3.Distance(c, exitPos) < 8f) continue;
+                if (Vector3.Distance(c, spawnPos) < 10f) continue;
+                pool.Add(x * gridH + y);
+            }
+        }
+        Shuffle(pool);
 
-                Vector3 inward = new Vector3(center.x - c.x, 0f, center.z - c.z);
+        int want = Mathf.Max(1, portalCount);
+        float[] relax = { 1f, 0.7f, 0.45f, 0.3f };
+        for (int ri = 0; ri < relax.Length && portalPositions.Count < want; ri++)
+        {
+            float sep = portalMinSpacing * relax[ri];
+            for (int i = 0; i < pool.Count && portalPositions.Count < want; i++)
+            {
+                int id = pool[i];
+                int x = id / gridH;
+                int y = id % gridH;
+                Vector3 c = CellCenter(x, y);
+
+                bool ok = true;
+                for (int k = 0; k < portalPositions.Count; k++)
+                {
+                    if (Vector3.Distance(portalPositions[k], c) < sep) { ok = false; break; }
+                }
+                if (!ok) continue;
+
+                Vector3 pos = new Vector3(c.x, 0.06f, c.z);
+                Vector3 inward = new Vector3(gridW * cell * 0.5f - c.x, 0f, gridH * cell * 0.5f - c.z);
                 if (inward.sqrMagnitude < 0.01f) inward = Vector3.forward;
-                inward = inward.normalized;
-
-                Vector3 pos = new Vector3(c.x + inward.x * 0.55f, 0.06f, c.z + inward.z * 0.55f);
                 portalPositions.Add(pos);
-                MakePortalVisual(root.transform, pos, inward, portalPositions.Count - 1);
+                MakePortalVisual(root.transform, pos, inward.normalized, portalPositions.Count - 1);
             }
         }
     }
@@ -346,6 +638,7 @@ public class MazeGameManager : MonoBehaviour
                 {
                     Vector3 cand = pool[(start + i) % pool.Count];
                     if (Vector3.Distance(cand, pPos) < minPlayer) continue;
+                    if (Vector3.Distance(cand, exitPos) < 10f) continue;
                     bool bad = false;
                     for (int k = 0; k < chosen.Count; k++)
                     {
@@ -393,7 +686,6 @@ public class MazeGameManager : MonoBehaviour
         if (push.sqrMagnitude < 0.0001f) push = -player.transform.forward;
         push.Normalize();
         player.Knockback(push, knockbackDistance);
-        player.EmptyStamina();
         player.TriggerShake(0.5f, 0.3f);
         chaser.Stun(chaserStunSeconds, push);
 
@@ -489,8 +781,8 @@ public class MazeGameManager : MonoBehaviour
     {
         bool[,] open = MazeChaser.OpenGrid;
 
-        int ex = Mathf.Clamp(Mathf.RoundToInt(exitPos.x / cell), 0, gridW - 1);
-        int ey = Mathf.Clamp(Mathf.RoundToInt(exitPos.z / cell), 0, gridH - 1);
+        int ex = Mathf.Clamp(Mathf.RoundToInt((exitPos.x - cell * 0.5f) / cell), 0, gridW - 1);
+        int ey = Mathf.Clamp(Mathf.RoundToInt((exitPos.z - cell * 0.5f) / cell), 0, gridH - 1);
         if (!open[ex, ey])
         {
             for (int r = 1; r < 5 && !open[ex, ey]; r++)
@@ -692,7 +984,7 @@ public class MazeGameManager : MonoBehaviour
 
         float w = 300f;
         GUI.color = new Color(0f, 0f, 0f, 0.45f);
-        GUI.DrawTexture(new Rect(16f, 16f, w, 196f), white);
+        GUI.DrawTexture(new Rect(16f, 16f, w, 226f), white);
         GUI.color = Color.white;
 
         Color timeColor = Color.white;
@@ -737,10 +1029,14 @@ public class MazeGameManager : MonoBehaviour
         smallStyle.normal.textColor = new Color(0.78f, 0.88f, 1f);
         GUI.Label(new Rect(30f, 156f, w - 20f, 26f), "体力 " + Mathf.RoundToInt(sRatio * 100f) + "%  ·  " + sState, smallStyle);
 
+        float exitDist = player != null ? Vector3.Distance(player.transform.position, exitPos) : 0f;
+        smallStyle.normal.textColor = new Color(0.5f, 1f, 0.72f);
+        GUI.Label(new Rect(30f, 190f, w - 20f, 26f), "出口 " + Mathf.RoundToInt(exitDist) + " 米", smallStyle);
+
         if (pickupFlash > 0f)
         {
             smallStyle.normal.textColor = new Color(0.4f, 1f, 0.5f, Mathf.Clamp01(pickupFlash / 0.8f));
-            GUI.Label(new Rect(30f, 220f, 320f, 30f), "+" + coinBonus.ToString("0") + " 秒  ·  +" + coinStaminaRestore.ToString("0") + " 体力", smallStyle);
+            GUI.Label(new Rect(30f, 252f, 320f, 30f), "+" + coinBonus.ToString("0") + " 秒  ·  +" + coinStaminaRestore.ToString("0") + " 体力", smallStyle);
         }
 
         if (hurtFloat > 0f)

@@ -3,7 +3,7 @@ using UnityEngine;
 
 /// <summary>
 /// 迷宫追猎者：BFS 流场寻路，朝玩家实时位置移动。
-/// 无碰撞体，靠网格路径避免穿墙；被 GameManager 判定命中后 Stun(1.5s)。
+/// 无碰撞体，靠网格路径避免穿墙；被 GameManager 判定命中后 Stun(2s)。
 /// </summary>
 [DisallowMultipleComponent]
 public class MazeChaser : MonoBehaviour
@@ -17,6 +17,7 @@ public class MazeChaser : MonoBehaviour
     public float baseY = 0.9f;
 
     public float StunTimer { get; private set; }
+    float stunTotal;
     public bool IsStunned { get { return StunTimer > 0f; } }
 
     // ---------- 共享 BFS 场（两只追猎者目标都是同一个玩家，共用一张表） ----------
@@ -96,6 +97,14 @@ public class MazeChaser : MonoBehaviour
         get { EnsureGrid(); return open; }
     }
 
+
+    /// <summary>地图被打环修改后调用：清掉静态网格缓存，下次访问重新扫描。</summary>
+    public static void ResetGrid()
+    {
+        open = null;
+        dist = null;
+        nextRebuild = 0f;
+    }
 
     /// <summary>GameManager 每帧调一次即可；内部 0.3s 节流，两只追猎者共用。</summary>
     public static void RebuildFieldIfNeeded(Vector3 targetPos)
@@ -264,7 +273,7 @@ public class MazeChaser : MonoBehaviour
         if (StunTimer > 0f)
         {
             StunTimer -= dt;
-            float amp = Mathf.Clamp01(StunTimer / 1.5f) * 0.07f;
+            float amp = Mathf.Clamp01(StunTimer / Mathf.Max(0.01f, stunTotal)) * 0.07f;
             transform.position = stunAnchor + new Vector3(
                 Mathf.Sin(Time.time * 70f) * amp, 0f, Mathf.Cos(Time.time * 61f) * amp);
             if (bodyMat != null) bodyMat.color = new Color(0.55f, 0.07f, 0.10f);
@@ -331,6 +340,7 @@ public class MazeChaser : MonoBehaviour
     public void Stun(float seconds, Vector3 hitDir)
     {
         StunTimer = seconds;
+        stunTotal = Mathf.Max(0.01f, seconds);
         stunAnchor = transform.position;
         Vector3 d = new Vector3(hitDir.x, 0f, hitDir.z);
         if (d.sqrMagnitude < 0.0001f) d = transform.forward;

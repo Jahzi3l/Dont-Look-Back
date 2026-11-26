@@ -15192,11 +15192,30 @@ MonoBehaviour:
   coinMaterial: {fileID: 2100000, guid: d0dfcfd0e971aa34f9fee384b40c6418, type: 2}
   startTime: 120
   coinBonus: 10
+  coinStaminaRestore: 40
   coinCount: 30
   coinPickupRadius: 0.9
   gridW: 33
   gridH: 33
   cell: 2
+  spawnMinFrac: 0.35
+  spawnMaxFrac: 0.85
+  loopDoorCount: 40
+  loopDoorMinSpacing: 4
+  playerHearts: 3
+  chaserSpeed: 7.5
+  chaserHitRadius: 1.15
+  chaserStunSeconds: 2
+  hurtInvuln: 0.8
+  knockbackDistance: 2
+  chaserSpawnMinPlayerDist: 24
+  chaserSpawnMinChaserDist: 16
+  portalRadius: 1.15
+  portalCooldown: 1.1
+  portalMinTravel: 14
+  portalSafeFromChaser: 10
+  portalCount: 6
+  portalMinSpacing: 15
 --- !u!4 &668997783
 Transform:
   m_ObjectHideFlags: 0
@@ -49017,11 +49036,18 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   moveSpeed: 6
+  sprintSpeed: 9
+  fatigueSpeed: 4.2
   turnSpeed: 720
   gravity: -22
   viewCamera: {fileID: 963194228}
   cameraOffset: {x: 0, y: 18, z: -13}
   controllable: 1
+  staminaMax: 100
+  staminaDrain: 25
+  staminaRegen: 16
+  regenDelay: 0.5
+  fatigueExit: 35
 --- !u!143 &1881756349
 CharacterController:
   m_ObjectHideFlags: 0
