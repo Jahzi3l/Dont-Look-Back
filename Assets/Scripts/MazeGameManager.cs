@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 public class MazeGameManager : MonoBehaviour
@@ -1306,14 +1306,13 @@ Vector3 PickSpawnCell()
     }
 
     // ===================== v4.1 HUD =====================
-    private GUIStyle hudClockStyle;
-    private GUIStyle hudSubStyle;
+    private GUIStyle hudClockSmStyle;
     private GUIStyle hudValueStyle;
     private GUIStyle hudLabelStyle;
     private GUIStyle hudSmallStyle;
     private GUIStyle hudTinyStyle;
     private GUIStyle hudKeyStyle;
-    private GUIStyle hudSkillNameStyle;
+    private GUIStyle hudSkillCardStyle;
     private GUIStyle hudBarStyle;
     private GUIStyle hudRightStyle;
     private GUIStyle hudCenterStyle;
@@ -1447,7 +1446,7 @@ Vector3 PickSpawnCell()
 
     void EnsureHudLayout(float s)
     {
-        if (hudClockStyle != null && Mathf.Abs(hudScale - s) < 0.0005f && hudScreenW == Screen.width && hudScreenH == Screen.height) return;
+        if (hudClockSmStyle != null && Mathf.Abs(hudScale - s) < 0.0005f && hudScreenW == Screen.width && hudScreenH == Screen.height) return;
         hudScale = s;
         hudScreenW = Screen.width;
         hudScreenH = Screen.height;
@@ -1455,15 +1454,14 @@ Vector3 PickSpawnCell()
         hudTexCache.Clear();
         if (hudHeartTex != null) { Object.Destroy(hudHeartTex); hudHeartTex = null; }
 
-        hudClockStyle = HudStyle(Mathf.RoundToInt(63f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
-        hudSubStyle = HudStyle(Mathf.RoundToInt(20f * s), FontStyle.Normal, TextAnchor.MiddleCenter);
+        hudClockSmStyle = HudStyle(Mathf.RoundToInt(48f * s), FontStyle.Bold, TextAnchor.MiddleRight);
         hudValueStyle = HudStyle(Mathf.RoundToInt(33f * s), FontStyle.Bold, TextAnchor.MiddleLeft);
         hudLabelStyle = HudStyle(Mathf.RoundToInt(19f * s), FontStyle.Normal, TextAnchor.MiddleLeft);
         hudSmallStyle = HudStyle(Mathf.RoundToInt(22f * s), FontStyle.Bold, TextAnchor.MiddleLeft);
-        hudTinyStyle = HudStyle(Mathf.RoundToInt(17f * s), FontStyle.Bold, TextAnchor.MiddleLeft);
-        hudKeyStyle = HudStyle(Mathf.RoundToInt(18f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
-        hudSkillNameStyle = HudStyle(Mathf.RoundToInt(19f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
-        hudBarStyle = HudStyle(Mathf.RoundToInt(18f * s), FontStyle.Bold, TextAnchor.MiddleRight);
+        hudTinyStyle = HudStyle(Mathf.RoundToInt(20f * s), FontStyle.Bold, TextAnchor.MiddleLeft);
+        hudKeyStyle = HudStyle(Mathf.RoundToInt(14f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
+        hudSkillCardStyle = HudStyle(Mathf.RoundToInt(17f * s), FontStyle.Bold, TextAnchor.MiddleLeft);
+        hudBarStyle = HudStyle(Mathf.RoundToInt(16f * s), FontStyle.Bold, TextAnchor.MiddleRight);
         hudRightStyle = HudStyle(Mathf.RoundToInt(24f * s), FontStyle.Bold, TextAnchor.MiddleRight);
         hudCenterStyle = HudStyle(Mathf.RoundToInt(19f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
     }
@@ -1527,6 +1525,28 @@ Vector3 PickSpawnCell()
         }
     }
 
+    void DrawClockIcon(Rect r, Color color)
+    {
+        int d = Mathf.Max(4, Mathf.RoundToInt(r.width));
+        int x = Mathf.RoundToInt(r.x);
+        int y = Mathf.RoundToInt(r.y);
+        float sc = Mathf.Max(0.5f, hudScale);
+
+        GUI.DrawTexture(new Rect(x, y, d, d),
+            HudRoundTex(d, d, d / 2, new Color(color.r, color.g, color.b, 0.12f), Color.clear, 0f));
+        GUI.DrawTexture(new Rect(x, y, d, d),
+            HudRoundTex(d, d, d / 2, Color.clear, new Color(color.r, color.g, color.b, 0.95f), Mathf.Max(1.5f, 2.6f * sc)));
+
+        float ccx = x + d * 0.5f;
+        float ccy = y + d * 0.5f;
+        float hand = Mathf.Max(1.5f, 2.6f * sc);
+        GUI.color = new Color(color.r, color.g, color.b, 0.95f);
+        GUI.DrawTexture(new Rect(ccx - hand * 0.5f, ccy - d * 0.26f, hand, d * 0.26f), white);
+        GUI.DrawTexture(new Rect(ccx - hand * 0.5f, ccy - hand * 0.5f, d * 0.18f, hand), white);
+        GUI.DrawTexture(new Rect(ccx - hand * 0.5f, ccy - hand * 0.5f, hand, hand), white);
+        GUI.color = Color.white;
+    }
+
     void DrawHudV41()
     {
         float s = Mathf.Clamp(Mathf.Min(Screen.width / 1920f, Screen.height / 1080f), 0.5f, 2f);
@@ -1545,19 +1565,26 @@ Vector3 PickSpawnCell()
         if (TimeLeft <= 10f) timeColor = new Color(1f, 0.32f, 0.28f);
         else if (TimeLeft <= 30f) timeColor = new Color(1f, 0.66f, 0.26f);
 
-        // —— 顶部中央：剩余时间 ——
-        float pw = 348f * s;
-        float ph = 129f * s;
-        Rect timePanel = new Rect(cx - pw * 0.5f, 24f * s, pw, ph);
-        HudBox(timePanel, 27f * s, HudPanelColor, HudBorderColor, Mathf.Max(1f, 1.2f * s), true);
-        HudText(new Rect(timePanel.x, timePanel.y + 19f * s, pw, 26f * s), "剩余时间", hudSubStyle, HudDim);
-        HudText(new Rect(timePanel.x, timePanel.y + 43f * s, pw, 78f * s), clock, hudClockStyle, timeColor);
+        // —— 右上：剩余时间（无底板，纯图标 + 阴影文字） ——
+        bool timeDanger = TimeLeft <= 10f;
+        bool timeWarn = !timeDanger && TimeLeft <= 30f;
+        float timePulse = timeDanger ? 0.5f + 0.5f * Mathf.Sin(Time.time * 7.5f) : 0f;
+        Color timeAccent = timeDanger ? new Color(1f, 0.36f, 0.32f)
+                         : timeWarn ? new Color(1f, 0.72f, 0.3f)
+                                    : timeColor;
 
-        Color lineColor = timeColor;
-        lineColor.a = TimeLeft <= 10f ? 0.55f + 0.35f * Mathf.Sin(Time.time * 7f) : 0.55f;
-        GUI.color = lineColor;
-        GUI.DrawTexture(new Rect(timePanel.x + 36f * s, timePanel.yMax - 11f * s, pw - 72f * s, Mathf.Max(2f, 4f * s)), white);
-        GUI.color = Color.white;
+        float tRight = sw - 40f * s;
+        float digW = hudClockSmStyle.CalcSize(new GUIContent("0:00")).x;
+        Rect digits = new Rect(tRight - digW, 14f * s, digW, 60f * s);
+        float iconD = 28f * s;
+        Rect clockIcon = new Rect(digits.x - 7f * s - iconD, digits.y + (digits.height - iconD) * 0.5f, iconD, iconD);
+        if (timeDanger)
+        {
+            HudBox(new Rect(clockIcon.x - 8f * s, digits.y + 4f * s, tRight - clockIcon.x + 16f * s, digits.height - 8f * s),
+                   16f * s, Color.clear, new Color(1f, 0.36f, 0.32f, 0.18f + 0.40f * timePulse), Mathf.Max(1f, 1.5f * s), false);
+        }
+        DrawClockIcon(clockIcon, timeAccent);
+        HudText(digits, clock, hudClockSmStyle, timeAccent);
 
         // —— 左上：生命 ——
         float hx = 42f * s;
@@ -1575,33 +1602,38 @@ Vector3 PickSpawnCell()
         HudText(new Rect(hx + totalHearts * 45f * s + 6f * s, hy + 3f * s, 150f * s, hs),
             Hearts + " / " + totalHearts, hudSmallStyle, new Color(1f, 0.69f, 0.71f));
 
-        // —— 左上：金币 ——
-        Rect coinChip = new Rect(36f * s, 93f * s, 228f * s, 60f * s);
-        HudBox(coinChip, 30f * s, HudPanelColor, HudBorderColor, Mathf.Max(1f, 1.2f * s), true);
-        float coinD = 30f * s;
-        Rect coinIcon = new Rect(54f * s, 108f * s, coinD, coinD);
+        // —— 左上：金币（无底板） ——
+        float coinD = 26f * s;
+        Rect coinIcon = new Rect(40f * s, 96f * s, coinD, coinD);
         GUI.DrawTexture(coinIcon, HudRoundTex(Mathf.Max(2, Mathf.RoundToInt(coinD)), Mathf.Max(2, Mathf.RoundToInt(coinD)),
             Mathf.RoundToInt(coinD * 0.5f), HudGold, Color.clear, 0f));
-        float spark = 11f * s;
-        GUI.DrawTexture(new Rect(coinIcon.x + 8f * s, coinIcon.y + 7f * s, spark, spark),
+        float spark = 9f * s;
+        GUI.DrawTexture(new Rect(coinIcon.x + 7f * s, coinIcon.y + 6f * s, spark, spark),
             HudRoundTex(Mathf.Max(2, Mathf.RoundToInt(spark)), Mathf.Max(2, Mathf.RoundToInt(spark)),
             Mathf.RoundToInt(spark * 0.5f), new Color(1f, 0.96f, 0.78f, 0.75f), Color.clear, 0f));
-        HudText(new Rect(102f * s, 106f * s, 60f * s, 28f * s), "金币", hudLabelStyle, HudDim);
-        HudText(new Rect(160f * s, 96f * s, 90f * s, 44f * s), CoinsCollected.ToString(), hudValueStyle, new Color(1f, 0.94f, 0.82f));
+        HudTextEx(new Rect(coinIcon.xMax + 9f * s, 91f * s, 60f * s, 36f * s), "金币", hudLabelStyle, new Color(0.90f, 0.93f, 0.96f, 0.88f), true);
+        HudTextEx(new Rect(coinIcon.xMax + 56f * s, 86f * s, 110f * s, 44f * s), CoinsCollected.ToString(), hudValueStyle, new Color(1f, 0.94f, 0.82f), true);
 
-        // —— 右上：出口距离 ——
-        float ew = 246f * s;
-        float eh = 63f * s;
-        Rect exitChip = new Rect(sw - 36f * s - ew, 36f * s, ew, eh);
-        HudBox(exitChip, 31f * s, HudPanelColor, HudBorderColor, Mathf.Max(1f, 1.2f * s), true);
-        float ringD = 24f * s;
-        GUI.DrawTexture(new Rect(exitChip.x + 21f * s, exitChip.y + (eh - ringD) * 0.5f, ringD, ringD),
-            HudRoundTex(Mathf.Max(2, Mathf.RoundToInt(ringD)), Mathf.Max(2, Mathf.RoundToInt(ringD)),
-            Mathf.RoundToInt(ringD * 0.5f), Color.clear, new Color(0.49f, 0.91f, 0.7f), Mathf.Max(2f, 3f * s)));
-        HudText(new Rect(exitChip.x, exitChip.y, ew - 22f * s, eh), "出口 " + Mathf.RoundToInt(PathDistanceToExit()) + " 米",
-            hudRightStyle, new Color(0.49f, 0.91f, 0.7f));
+        // —— 右上：出口距离（时间下方，无底板） ——
+        string exitText = "出口 " + Mathf.RoundToInt(PathDistanceToExit()) + " 米";
+        float exitTextW = hudRightStyle.CalcSize(new GUIContent(exitText)).x;
+        Rect exitRect = new Rect(tRight - exitTextW, 88f * s, exitTextW, 32f * s);
+        HudTextEx(exitRect, exitText, hudRightStyle, new Color(0.52f, 0.93f, 0.72f), true);
 
-        // —— 底部中央：体力 ——
+        // —— 底部中央：体力 / 能量 / 技能（统一列宽，贴底） ——
+        float bw = 368f * s;
+        float bx = cx - bw * 0.5f;
+        float slotGap = 10f * s;
+        float slotW = (bw - slotGap * 2f) / 3f;
+        float slotH = 46f * s;
+        float slotY = bh - 46f * s - slotH;
+
+        float energyRowH = 18f * s;
+        float energyRowY = slotY - 4f * s - energyRowH;
+        float energyH = 8f * s;
+        float stamH = 24f * s;
+        Rect stamina = new Rect(bx, energyRowY - 8f * s - stamH, bw, stamH);
+
         float sRatio = 1f;
         string sState = "";
         Color sColor = HudTeal;
@@ -1612,30 +1644,28 @@ Vector3 PickSpawnCell()
             else if (player.IsSprinting) { sColor = new Color(1f, 0.7f, 0.24f); sState = "冲刺"; }
             if (!player.IsFatigued && sRatio < 0.3f) sColor = new Color(1f, 0.55f, 0.3f);
         }
-        Rect stamina = new Rect(cx - 255f * s, bh - 204f * s, 510f * s, 30f * s);
         HudBar(stamina, sRatio, sColor);
         string staminaText = "体力 " + Mathf.RoundToInt(sRatio * 100f) + "%" + (sState.Length > 0 ? " · " + sState : "");
         Color barTextColor = sRatio > 0.45f ? new Color(0.04f, 0.09f, 0.11f, 0.92f) : new Color(1f, 1f, 1f, 0.95f);
-        HudTextEx(new Rect(stamina.x, stamina.y, stamina.width - 17f * s, stamina.height), staminaText, hudBarStyle, barTextColor, sRatio <= 0.45f);
+        HudTextEx(new Rect(stamina.x, stamina.y, stamina.width - 14f * s, stamina.height), staminaText, hudBarStyle, barTextColor, sRatio <= 0.45f);
 
-        // —— 底部中央：能量 ——
+        // —— 能量：一行，左侧标签 + 右侧分段 ——
         float charge = Mathf.Clamp01(abilityCharge01);
         int chargeSlots = Mathf.Max(1, abilityCharges);
         bool full = AbilityFull;
         Color energyColor = full ? HudGold : HudBlue;
-        string energyText = full ? "能量 已满" : "能量 " + Mathf.RoundToInt(charge * 100f) + "%";
-        HudText(new Rect(cx - 255f * s, bh - 162f * s, 300f * s, 26f * s), energyText, hudTinyStyle, energyColor);
+        Color energyLabelColor = full ? HudGold : new Color(0.92f, 0.95f, 0.98f, 0.85f);
+        HudTextEx(new Rect(bx, energyRowY, 54f * s, energyRowH), "能量", hudTinyStyle, energyLabelColor, true);
 
-        float segW = 90f * s;
-        float segGap = 12f * s;
-        float segTotal = segW * chargeSlots + segGap * (chargeSlots - 1);
-        float segX = cx + 255f * s - segTotal;
+        float segStart = bx + 54f * s;
+        float segGap = 5f * s;
+        float segW = (bw - 54f * s - segGap * (chargeSlots - 1)) / chargeSlots;
         for (int i = 0; i < chargeSlots; i++)
         {
-            Rect seg = new Rect(segX + i * (segW + segGap), bh - 155f * s, segW, 11f * s);
+            Rect seg = new Rect(segStart + i * (segW + segGap), energyRowY + (energyRowH - energyH) * 0.5f, segW, energyH);
             int iw = Mathf.Max(2, Mathf.RoundToInt(seg.width));
             int ih = Mathf.Max(2, Mathf.RoundToInt(seg.height));
-            GUI.DrawTexture(seg, HudRoundTex(iw, ih, Mathf.RoundToInt(ih * 0.5f), new Color(1f, 1f, 1f, 0.16f), Color.clear, 0f));
+            GUI.DrawTexture(seg, HudRoundTex(iw, ih, Mathf.RoundToInt(ih * 0.5f), new Color(0.02f, 0.04f, 0.07f, 0.34f), Color.clear, 0f));
             float segFill = Mathf.Clamp01(charge * chargeSlots - i);
             if (segFill > 0.01f)
             {
@@ -1646,12 +1676,7 @@ Vector3 PickSpawnCell()
             }
         }
 
-        // —— 底部中央：技能槽 ——
-        float slotW = 93f * s;
-        float slotGap = 18f * s;
-        float slotTotal = slotW * 3f + slotGap * 2f;
-        float slotX = cx - slotTotal * 0.5f;
-        float slotY = bh - 120f * s;
+        // —— 技能：三张等宽小卡，与体力条同列 ——
         string[] skillNames = new string[] { "满体力", "无敌", "穿墙" };
         for (int i = 0; i < 3; i++)
         {
@@ -1663,25 +1688,21 @@ Vector3 PickSpawnCell()
                 if (i == 2 && player.IsPhasing) on = true;
             }
             bool ready = full || on;
-            Rect slot = new Rect(slotX + i * (slotW + slotGap), slotY, slotW, slotW);
-            Color fill = on ? new Color(0.09f, 0.42f, 0.5f, 0.88f)
-                            : new Color(24f / 255f, 27f / 255f, 36f / 255f, 0.84f);
-            Color border = on ? new Color(0.4f, 0.95f, 1f, 0.95f)
-                              : ready ? new Color(1f, 0.83f, 0.37f, 0.62f)
-                                      : new Color(1f, 1f, 1f, 0.13f);
-            HudBox(slot, 18f * s, fill, border, Mathf.Max(1f, 1.5f * s), true);
+            Rect slot = new Rect(bx + i * (slotW + slotGap), slotY, slotW, slotH);
+            Color fill = on ? new Color(0.09f, 0.42f, 0.5f, 0.62f)
+                            : new Color(0.04f, 0.06f, 0.10f, ready ? 0.34f : 0.24f);
+            Color border = on ? new Color(0.4f, 0.95f, 1f, 0.9f)
+                              : ready ? new Color(1f, 0.83f, 0.37f, 0.55f)
+                                      : new Color(1f, 1f, 1f, 0.20f);
+            HudBox(slot, 9f * s, fill, border, Mathf.Max(1f, 1f * s), false);
 
-            float badge = 27f * s;
-            Rect badgeRect = new Rect(slot.x + 12f * s, slot.y + 12f * s, badge, badge);
-            Color badgeColor = on ? new Color(0.4f, 0.95f, 1f, 0.95f)
-                                  : ready ? HudGold
-                                          : new Color(0.5f, 0.52f, 0.58f, 0.95f);
-            GUI.DrawTexture(badgeRect, HudRoundTex(Mathf.Max(2, Mathf.RoundToInt(badge)), Mathf.Max(2, Mathf.RoundToInt(badge)),
-                Mathf.RoundToInt(badge * 0.5f), badgeColor, Color.clear, 0f));
-            HudText(badgeRect, (i + 1).ToString(), hudKeyStyle, new Color(0.10f, 0.08f, 0.04f));
+            Color keyColor = on ? new Color(1f, 1f, 1f, 0.62f)
+                           : ready ? new Color(1f, 0.83f, 0.37f, 0.85f)
+                                   : new Color(1f, 1f, 1f, 0.46f);
+            HudText(new Rect(slot.x + 9f * s, slot.y, 14f * s, slotH), (i + 1).ToString(), hudKeyStyle, keyColor);
 
-            Color nameColor = on ? Color.white : ready ? HudCream : new Color(0.62f, 0.64f, 0.7f);
-            HudText(new Rect(slot.x, slot.y + 63f * s, slotW, 26f * s), skillNames[i], hudSkillNameStyle, nameColor);
+            Color nameColor = on ? Color.white : ready ? HudCream : new Color(0.88f, 0.90f, 0.94f, 0.92f);
+            HudText(new Rect(slot.x + 24f * s, slot.y, slotW - 30f * s, slotH), skillNames[i], hudSkillCardStyle, nameColor);
         }
 
         // —— 拾取提示 / buff ——
