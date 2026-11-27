@@ -42,6 +42,7 @@ if ($Part -eq 'major') {
     $minor++
 }
 $new = "${major}.${minor}"
+$today = (Get-Date).ToString('yyyy-MM-dd')
 
 [IO.File]::WriteAllText($versionPath, "$new`n", $utf8)
 
@@ -55,7 +56,7 @@ if (Test-Path $settingsPath) {
 
 if (Test-Path $changelogPath) {
     $cl = [IO.File]::ReadAllText($changelogPath)
-    $entry = "## v$new —— $((Get-Date).ToString('yyyy-MM-dd'))`r`n`r`n- $Note`r`n`r`n"
+    $entry = "## v$new —— $today`r`n`r`n- $Note`r`n`r`n"
     $idx = $cl.IndexOf('## v')
     if ($idx -ge 0) {
         $cl = $cl.Insert($idx, $entry)
@@ -67,7 +68,7 @@ if (Test-Path $changelogPath) {
 
 if (Test-Path $readmePath) {
     $rd = [IO.File]::ReadAllText($readmePath)
-    $rd = [regex]::Replace($rd, '当前版本：\*\*v\d+\.\d+\*\*', "当前版本：**v$new**")
+    $rd = [regex]::Replace($rd, '(?m)^当前版本：\*\*v\d+\.\d+\*\*(（\d{4}-\d{2}-\d{2}）)?', "当前版本：**v$new**（$today）")
     [IO.File]::WriteAllText($readmePath, $rd, $utf8)
 }
 
