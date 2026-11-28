@@ -89,6 +89,17 @@ try {
 
         git push origin "v$new"
         if ($LASTEXITCODE -ne 0) { throw "git push v$new 失败" }
+
+        $gh = (Get-Command gh -ErrorAction SilentlyContinue).Source
+        if (-not $gh -and (Test-Path 'C:\Program Files\GitHub CLI\gh.exe')) {
+            $gh = 'C:\Program Files\GitHub CLI\gh.exe'
+        }
+        if ($gh) {
+            & $gh release create "v$new" --title "v$new $Note" --notes-from-tag
+            if ($LASTEXITCODE -ne 0) { Write-Warning "gh release create v$new 失败：标签已推，Release 可稍后手动补" }
+        } else {
+            Write-Warning '未找到 gh，跳过 GitHub Release 创建'
+        }
     }
 } finally {
     Pop-Location
