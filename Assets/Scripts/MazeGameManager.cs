@@ -114,9 +114,23 @@ public float spawnMaxFrac = 0.85f;
     private int braidedDeadEnds;
     private Vector3 lastExitPos = new Vector3(-999f, 0f, -999f);
 
+    class PortalFx
+    {
+        public Transform root;
+        public Transform glow;
+        public Transform ring;
+        public Transform ring2;
+        public LineRenderer pulse;
+        public Transform[] orbs;
+        public Transform[] motes;
+        public Color color;
+        public float phase;
+    }
+
     Transform portalRoot;
     readonly List<Vector3> portalPositions = new List<Vector3>();
-    readonly List<Transform> portalSpinners = new List<Transform>();
+    readonly List<PortalFx> portalFx = new List<PortalFx>();
+    PortalFx exitFx;
     float portalCooldownTimer;
     float portalFlash;
     float portalFxTimer;
@@ -154,7 +168,6 @@ public float spawnMaxFrac = 0.85f;
         {
             Collider ec = exitMarker.GetComponent<Collider>();
             if (ec != null) ec.enabled = false;
-            EnsureExitFx();
         }
 
         BraidMaze();
@@ -364,6 +377,7 @@ void PickExit(Vector3 spawnWorld)
         lastExitPos = exitPos;
         exitDistField = BuildDistanceFrom(ex, ey);
         if (exitMarker != null) exitMarker.position = exitPos;
+        BuildExitFx();
         Debug.Log(string.Format("[Maze] 出口：路径 {0:F1} 米，格 ({1},{2})", dist[ex, ey] * cell, ex, ey));
     }
 
@@ -388,21 +402,270 @@ Vector3 PickSpawnCell()
     }
 
 
-    void EnsureExitFx()
+    // ===== 出口光效：绿色高光柱，越出墙顶，远处即可看见 =====
+    // ===== 出口光效：贴地一圈淡绿光晕，不挡视野、不立柱子 =====
+    void BuildExitFx()
     {
         if (exitMarker == null) return;
-        if (exitMarker.Find("ExitBeam") != null) return;
 
-        GameObject beam = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        beam.name = "ExitBeam";
-        beam.transform.SetParent(exitMarker, false);
-        beam.transform.localPosition = new Vector3(0f, 2.4f, 0f);
-        beam.transform.localScale = new Vector3(0.42f, 2.4f, 0.42f);
-        Collider bc = beam.GetComponent<Collider>();
-        if (bc != null) Destroy(bc);
-        Renderer br = beam.GetComponent<Renderer>();
-        if (br != null) br.sharedMaterial = MakeGlowMaterial(new Color(0.22f, 1f, 0.5f), new Color(0.16f, 1f, 0.42f) * 3f);
+        Transform fxParent = exitMarker.parent != null ? exitMarker.parent : exitMarker;
+        Transform old = fxParent.Find("ExitFx");
+        if (old != null)
+        {
+            old.name = "ExitFx_old";
+            Destroy(old.gameObject);
+        }
+        Transform legacy = fxParent.Find("ExitBeam");
+        if (legacy != null) Destroy(legacy.gameObject);
+
+        GameObject root = new GameObject("ExitFx");
+        root.transform.SetParent(fxParent, true);
+        root.transform.position = exitMarker.position;
+        root.transform.rotation = Quaternion.identity;
+
+        Color green = new Color(0.6f, 1f, 0.66f);
+
+        PortalFx fx = new PortalFx();
+        fx.root = root.transform;
+        fx.color = green;
+        fx.phase = 0f;
+        fx.glow = MakeGroundGlow("ExitGlow", root.transform, 4.2f, green, 0.5f).transform;
+        fx.ring = MakeGuideRing(root.transform, new Vector3(0f, 0.2f, 0f), 1.55f, green, 0.09f, 64);
+        fx.ring2 = MakeArcRing(root.transform, new Vector3(0f, 0.21f, 0f), 1.02f, green, 0.06f, 48);
+        fx.pulse = MakePulseRing(root.transform, green, 0.5f).GetComponent<LineRenderer>();
+        fx.orbs = new Transform[5];
+        for (int i = 0; i < fx.orbs.Length; i++) fx.orbs[i] = MakeOrb(root.transform, green, 0.16f, "ExitOrb" + i);
+        fx.motes = new Transform[4];
+        for (int i = 0; i < fx.motes.Length; i++) fx.motes[i] = MakeOrb(root.transform, green, 0.11f, "ExitMote" + i);
+
+        GameObject lampGo = new GameObject("ExitLight");
+        lampGo.transform.SetParent(root.transform, false);
+        lampGo.transform.localPosition = new Vector3(0f, 0.6f, 0f);
+        Light lamp = lampGo.AddComponent<Light>();
+        lamp.type = LightType.Point;
+        lamp.color = green;
+        lamp.range = 8f;
+        lamp.intensity = 0.9f;
+        lamp.shadows = LightShadows.None;
+
+        exitFx = fx;
     }
+
+    void AnimateExitFx()
+    {
+        if (exitFx == null || exitFx.root == null) return;
+        AnimateRig(exitFx, Time.time, 4.2f, 1.42f, 2.8f, 0.55f);
+    }
+
+    Transform MakeGuideRing(Transform parent, Vector3 localPos, float radius, Color color, float width, int segs)
+    {
+        GameObject go = new GameObject("GuideRing");
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = localPos;
+        go.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+
+        LineRenderer lr = go.AddComponent<LineRenderer>();
+        lr.useWorldSpace = false;
+        lr.loop = true;
+        lr.positionCount = segs;
+        lr.startWidth = width;
+        lr.endWidth = width;
+        lr.numCapVertices = 2;
+        lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        lr.receiveShadows = false;
+        lr.sharedMaterial = MakeAdditiveMaterial(null, new Color(color.r, color.g, color.b, 0.65f));
+        for (int i = 0; i < segs; i++)
+        {
+            float ang = (float)i / segs * Mathf.PI * 2f;
+            lr.SetPosition(i, new Vector3(Mathf.Cos(ang) * radius, Mathf.Sin(ang) * radius, 0f));
+        }
+        return go.transform;
+    }
+
+    Transform MakeArcRing(Transform parent, Vector3 localPos, float radius, Color color, float width, int segs)
+    {
+        GameObject go = new GameObject("ArcRing");
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = localPos;
+        go.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+
+        LineRenderer lr = go.AddComponent<LineRenderer>();
+        lr.useWorldSpace = false;
+        lr.loop = false;
+        lr.positionCount = segs + 1;
+        lr.startWidth = width;
+        lr.endWidth = width;
+        lr.numCapVertices = 2;
+        lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        lr.receiveShadows = false;
+        lr.sharedMaterial = MakeAdditiveMaterial(null, new Color(color.r, color.g, color.b, 0.8f));
+        for (int i = 0; i <= segs; i++)
+        {
+            float ang = Mathf.PI * (float)i / segs;
+            lr.SetPosition(i, new Vector3(Mathf.Cos(ang) * radius, Mathf.Sin(ang) * radius, 0f));
+        }
+        return go.transform;
+    }
+
+    Transform MakePulseRing(Transform parent, Color color, float width)
+    {
+        GameObject go = new GameObject("PulseRing");
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = new Vector3(0f, 0.19f, 0f);
+        go.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        go.transform.localScale = new Vector3(0.5f, 0.5f, 1f);
+
+        LineRenderer lr = go.AddComponent<LineRenderer>();
+        lr.useWorldSpace = false;
+        lr.loop = true;
+        lr.positionCount = 64;
+        lr.startWidth = width;
+        lr.endWidth = width;
+        lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        lr.receiveShadows = false;
+        lr.sharedMaterial = MakeAdditiveMaterial(null, color);
+        for (int i = 0; i < 64; i++)
+        {
+            float ang = (float)i / 64f * Mathf.PI * 2f;
+            lr.SetPosition(i, new Vector3(Mathf.Cos(ang), Mathf.Sin(ang), 0f));
+        }
+        return go.transform;
+    }
+
+    Transform MakeOrb(Transform parent, Color color, float size, string name)
+    {
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        go.name = name;
+        go.transform.SetParent(parent, false);
+        go.transform.localScale = new Vector3(size, size, size);
+        StripCollider(go);
+        Renderer r = go.GetComponent<Renderer>();
+        if (r != null)
+        {
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            r.sharedMaterial = MakeAdditiveMaterial(null, new Color(color.r, color.g, color.b, 0.9f));
+        }
+        return go.transform;
+    }
+
+    void AnimateRig(PortalFx fx, float t, float glowD, float orbR, float pulsePeriod, float pulseAlpha)
+    {
+        Color color = fx.color;
+        if (fx.glow != null)
+        {
+            float p = 1f + Mathf.Sin(t * 1.7f + fx.phase) * 0.07f;
+            fx.glow.localScale = new Vector3(glowD * p, glowD * p, 1f);
+        }
+        if (fx.ring != null)
+        {
+            float rp = 1f + Mathf.Sin(t * 2.3f + fx.phase) * 0.04f;
+            fx.ring.localScale = new Vector3(rp, rp, 1f);
+        }
+        if (fx.ring2 != null)
+        {
+            float spin = (t * 52f + fx.phase * 12f) % 360f;
+            fx.ring2.localRotation = Quaternion.Euler(90f, 0f, spin);
+        }
+        if (fx.pulse != null)
+        {
+            float pt = Mathf.Repeat(t / pulsePeriod + fx.phase * 0.13f, 1f);
+            float pr = Mathf.Lerp(0.55f, 2.75f, pt);
+            fx.pulse.transform.localScale = new Vector3(pr, pr, 1f);
+            Color c = color;
+            c.a = (1f - pt) * pulseAlpha;
+            fx.pulse.material.SetColor("_Color", c);
+        }
+        if (fx.orbs != null)
+        {
+            for (int i = 0; i < fx.orbs.Length; i++)
+            {
+                if (fx.orbs[i] == null) continue;
+                float a = t * 1.25f + i * Mathf.PI * 2f / fx.orbs.Length + fx.phase;
+                fx.orbs[i].localPosition = new Vector3(Mathf.Cos(a) * orbR, 0.24f, Mathf.Sin(a) * orbR);
+            }
+        }
+        if (fx.motes != null)
+        {
+            for (int i = 0; i < fx.motes.Length; i++)
+            {
+                if (fx.motes[i] == null) continue;
+                float q = Mathf.Repeat(t / 2.2f + i * 0.27f + fx.phase * 0.1f, 1f);
+                float ang = i * 1.9f + t * 0.5f;
+                fx.motes[i].localPosition = new Vector3(Mathf.Cos(ang) * 0.55f, 0.25f + q * 1.2f, Mathf.Sin(ang) * 0.55f);
+                float ms = 0.11f * (1f - q);
+                fx.motes[i].localScale = new Vector3(ms, ms, ms);
+            }
+        }
+    }
+
+    void StripCollider(GameObject go)
+    {
+        Collider c = go.GetComponent<Collider>();
+        if (c != null) Destroy(c);
+    }
+
+    void SetGlow(GameObject go, Color baseColor, Color emission)
+    {
+        Renderer r = go.GetComponent<Renderer>();
+        if (r != null) r.sharedMaterial = MakeGlowMaterial(baseColor, emission);
+    }
+
+    static Texture2D radialGlowTex;
+
+    static Texture2D GetRadialGlowTexture()
+    {
+        if (radialGlowTex != null) return radialGlowTex;
+        const int n = 128;
+        radialGlowTex = new Texture2D(n, n, TextureFormat.RGBA32, false);
+        radialGlowTex.name = "RadialGlow";
+        radialGlowTex.wrapMode = TextureWrapMode.Clamp;
+        radialGlowTex.filterMode = FilterMode.Bilinear;
+        for (int y = 0; y < n; y++)
+        {
+            for (int x = 0; x < n; x++)
+            {
+                float dx = (x + 0.5f) / n * 2f - 1f;
+                float dy = (y + 0.5f) / n * 2f - 1f;
+                float d = Mathf.Sqrt(dx * dx + dy * dy);
+                float a = Mathf.Clamp01(1f - d);
+                a = a * a * (3f - 2f * a);
+                radialGlowTex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+            }
+        }
+        radialGlowTex.Apply();
+        return radialGlowTex;
+    }
+
+    Material MakeAdditiveMaterial(Texture2D tex, Color color)
+    {
+        Shader sh = Shader.Find("Maze/GlowAdditive");
+        if (sh == null) sh = Shader.Find("Sprites/Default");
+        Material m = new Material(sh);
+        if (tex != null) m.mainTexture = tex;
+        if (m.HasProperty("_Color")) m.color = color;
+        return m;
+    }
+
+    GameObject MakeGroundGlow(string name, Transform parent, float diameter, Color color, float alpha)
+    {
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        go.name = name;
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = new Vector3(0f, 0.18f, 0f);
+        go.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        go.transform.localScale = new Vector3(diameter, diameter, 1f);
+        StripCollider(go);
+        Renderer r = go.GetComponent<Renderer>();
+        if (r != null)
+        {
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            r.sharedMaterial = MakeAdditiveMaterial(GetRadialGlowTexture(), new Color(color.r, color.g, color.b, alpha));
+        }
+        return go;
+    }
+
 
     // ===== 地图打环：把死路打通、在中段开捷径 =====
     void BraidMaze()
@@ -615,7 +878,7 @@ Vector3 PickSpawnCell()
     {
         if (portalRoot != null) Destroy(portalRoot.gameObject);
         portalPositions.Clear();
-        portalSpinners.Clear();
+        portalFx.Clear();
 
         GameObject root = new GameObject("Portals");
         root.transform.SetParent(transform, false);
@@ -661,82 +924,86 @@ Vector3 PickSpawnCell()
                 Vector3 inward = new Vector3(gridW * cell * 0.5f - c.x, 0f, gridH * cell * 0.5f - c.z);
                 if (inward.sqrMagnitude < 0.01f) inward = Vector3.forward;
                 portalPositions.Add(pos);
-                MakePortalVisual(root.transform, pos, inward.normalized, portalPositions.Count - 1);
+                PortalFx fx = MakePortalVisual(root.transform, pos, inward.normalized, portalPositions.Count - 1);
+                portalFx.Add(fx);
             }
         }
     }
 
-    void MakePortalVisual(Transform parent, Vector3 pos, Vector3 inward, int idx)
+    PortalFx MakePortalVisual(Transform parent, Vector3 pos, Vector3 inward, int idx)
     {
+        PortalFx fx = new PortalFx();
+
         GameObject go = new GameObject("Portal_" + idx);
         go.transform.SetParent(parent, false);
         go.transform.position = pos;
+        fx.root = go.transform;
 
-        GameObject disc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        disc.name = "PortalDisc";
-        disc.transform.SetParent(go.transform, false);
-        disc.transform.localPosition = new Vector3(0f, 0.01f, 0f);
-        disc.transform.localScale = new Vector3(1.9f, 0.025f, 1.9f);
-        Collider dc = disc.GetComponent<Collider>();
-        if (dc != null) Destroy(dc);
-        Renderer dr = disc.GetComponent<Renderer>();
-        if (dr != null) dr.sharedMaterial = MakeGlowMaterial(new Color(0.42f, 0.16f, 0.95f), new Color(0.55f, 0.22f, 1f) * 2.4f);
+        // 蓝紫色域，和出口的淡绿明确分开
+        float mix = portalPositions.Count <= 1 ? 0f : (float)idx / (portalPositions.Count - 1);
+        Color main = Color.Lerp(new Color(0.6f, 0.44f, 1f), new Color(0.48f, 0.36f, 0.98f), mix * 0.5f);
+        fx.phase = idx * 1.9f;
 
-        GameObject beam = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        beam.name = "PortalBeam";
-        beam.transform.SetParent(go.transform, false);
-        beam.transform.localPosition = new Vector3(0f, 0.95f, 0f);
-        beam.transform.localScale = new Vector3(0.32f, 0.95f, 0.32f);
-        Collider bc = beam.GetComponent<Collider>();
-        if (bc != null) Destroy(bc);
-        Renderer br = beam.GetComponent<Renderer>();
-        if (br != null) br.sharedMaterial = MakeGlowMaterial(new Color(0.35f, 0.6f, 1f), new Color(0.3f, 0.75f, 1f) * 3f);
+        fx.color = main;
+        fx.glow = MakeGroundGlow("PortalGlow", go.transform, 3.4f, main, 0.45f).transform;
+        fx.ring = MakeGuideRing(go.transform, new Vector3(0f, 0.2f, 0f), 1.2f, main, 0.1f, 56);
+        fx.ring2 = MakeArcRing(go.transform, new Vector3(0f, 0.21f, 0f), 0.86f, main, 0.06f, 44);
+        fx.pulse = MakePulseRing(go.transform, main, 0.45f).GetComponent<LineRenderer>();
+        fx.orbs = new Transform[6];
+        for (int i = 0; i < fx.orbs.Length; i++) fx.orbs[i] = MakeOrb(go.transform, main, 0.14f, "PortalOrb" + i);
+        fx.motes = new Transform[5];
+        for (int i = 0; i < fx.motes.Length; i++) fx.motes[i] = MakeOrb(go.transform, main, 0.1f, "PortalMote" + i);
 
-        GameObject ring = new GameObject("PortalRing");
-        ring.transform.SetParent(go.transform, false);
-        ring.transform.localPosition = new Vector3(0f, 1.05f, 0f);
-        Vector3 flat = new Vector3(inward.x, 0f, inward.z);
-        if (flat.sqrMagnitude < 0.001f) flat = Vector3.forward;
-        ring.transform.rotation = Quaternion.LookRotation(flat.normalized, Vector3.up);
+        GameObject lampGo = new GameObject("PortalLight");
+        lampGo.transform.SetParent(go.transform, false);
+        lampGo.transform.localPosition = new Vector3(0f, 0.5f, 0f);
+        Light lamp = lampGo.AddComponent<Light>();
+        lamp.type = LightType.Point;
+        lamp.color = main;
+        lamp.range = 6f;
+        lamp.intensity = 0.75f;
+        lamp.shadows = LightShadows.None;
 
-        LineRenderer lr = ring.AddComponent<LineRenderer>();
-        lr.useWorldSpace = false;
-        lr.loop = true;
-        lr.positionCount = 32;
-        lr.startWidth = 0.08f;
-        lr.endWidth = 0.08f;
-        lr.numCapVertices = 2;
-        lr.sharedMaterial = MakeGlowMaterial(new Color(0.72f, 0.4f, 1f), new Color(0.82f, 0.45f, 1f) * 3.2f);
-        for (int i = 0; i < 32; i++)
-        {
-            float ang = (float)i / 32f * Mathf.PI * 2f;
-            lr.SetPosition(i, new Vector3(Mathf.Cos(ang) * 0.92f, Mathf.Sin(ang) * 0.92f, 0f));
-        }
-        portalSpinners.Add(ring.transform);
+        return fx;
     }
 
     Material MakeGlowMaterial(Color baseColor, Color emission)
     {
+        return MakeGlowMaterial(baseColor, emission, baseColor.a);
+    }
+
+    Material MakeGlowMaterial(Color baseColor, Color emission, float alpha)
+    {
         Shader sh = Shader.Find("Standard");
         if (sh == null) sh = Shader.Find("Diffuse");
         Material m = new Material(sh);
-        m.color = baseColor;
+        m.color = new Color(baseColor.r, baseColor.g, baseColor.b, alpha);
         m.EnableKeyword("_EMISSION");
         m.SetColor("_EmissionColor", emission);
+        if (alpha < 0.999f)
+        {
+            m.SetOverrideTag("RenderType", "Transparent");
+            m.SetFloat("_Mode", 3f);
+            m.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            m.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            m.SetInt("_ZWrite", 0);
+            m.DisableKeyword("_ALPHATEST_ON");
+            m.EnableKeyword("_ALPHABLEND_ON");
+            m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            m.renderQueue = 3000;
+        }
         return m;
     }
 
     void AnimatePortals()
     {
-        if (portalSpinners.Count == 0) return;
+        if (portalFx.Count == 0) return;
         float t = Time.time;
-        for (int i = 0; i < portalSpinners.Count; i++)
+        for (int i = 0; i < portalFx.Count; i++)
         {
-            Transform sp = portalSpinners[i];
-            if (sp == null) continue;
-            sp.Rotate(0f, 0f, (i % 2 == 0 ? 95f : -75f) * Time.deltaTime, Space.Self);
-            float pulse = 1f + Mathf.Sin(t * 3.6f + i * 1.7f) * 0.055f;
-            sp.localScale = new Vector3(pulse, pulse, 1f);
+            PortalFx fx = portalFx[i];
+            if (fx == null || fx.root == null) continue;
+            AnimateRig(fx, t, 3.4f, 1.12f, 2.3f, 0.5f);
         }
     }
 
@@ -1379,6 +1646,8 @@ Vector3 PickSpawnCell()
         if (trapTriggerFlash > 0f) trapTriggerFlash -= Time.deltaTime;
         UpdatePhaseState();
         UpdatePlayerTint();
+        AnimateExitFx();
+        AnimatePortals();
 
         if (Input.GetKeyDown(KeyCode.R))
         {
@@ -1396,7 +1665,6 @@ Vector3 PickSpawnCell()
         if (portalCooldownTimer > 0f) portalCooldownTimer -= Time.deltaTime;
         if (portalFlash > 0f) portalFlash -= Time.deltaTime;
         if (portalFxTimer > 0f) portalFxTimer -= Time.deltaTime;
-        AnimatePortals();
         if (player == null || !player.IsPhasing) CheckPortals();
         else portalInRange = false;
         UpdateTraps();
