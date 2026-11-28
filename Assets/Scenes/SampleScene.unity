@@ -15213,11 +15213,11 @@ MonoBehaviour:
   knockbackDistance: 2
   chaserSpawnMinPlayerDist: 24
   chaserSpawnMinChaserDist: 16
-  portalRadius: 1.15
+  portalRadius: 1.6
   portalCooldown: 1.1
   portalMinTravel: 14
   portalSafeFromChaser: 10
-  portalCount: 6
+  portalCount: 3
   portalMinSpacing: 15
   abilityCharges: 3
   skillStaminaLockSeconds: 6
@@ -49051,6 +49051,12 @@ MonoBehaviour:
   viewCamera: {fileID: 963194228}
   cameraOffset: {x: 0, y: 18, z: -13}
   controllable: 1
+  mouseSensitivity: 2.6
+  pitchSensitivity: 1.8
+  minPitch: 30
+  maxPitch: 78
+  invertY: 0
+  lockCursor: 1
   staminaMax: 100
   staminaDrain: 25
   staminaRegen: 16

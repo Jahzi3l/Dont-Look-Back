@@ -39,11 +39,11 @@ public float spawnMaxFrac = 0.85f;
     public float chaserSpawnMinPlayerDist = 24f;
     public float chaserSpawnMinChaserDist = 16f;
     [Header("传送门")]
-    public float portalRadius = 1.15f;
+    public float portalRadius = 1.6f;
     public float portalCooldown = 1.1f;
     public float portalMinTravel = 14f;
     public float portalSafeFromChaser = 10f;
-    public int portalCount = 6;
+    public int portalCount = 3;
     public float portalMinSpacing = 15f;
 
     [Header("逃生者技能")]
@@ -104,6 +104,7 @@ public float spawnMaxFrac = 0.85f;
     float portalCooldownTimer;
     float portalFlash;
     float portalFxTimer;
+    bool portalInRange;
 
     private GUIStyle skillStyle;
     float abilityCharge01;
@@ -182,6 +183,7 @@ void StartNewGame()
         portalCooldownTimer = 0.6f;
         portalFlash = 0f;
         portalFxTimer = 0f;
+        portalInRange = false;
 
         SetPlayerTint(Color.white, 0f);
     }
@@ -717,21 +719,25 @@ Vector3 PickSpawnCell()
 
     void CheckPortals()
     {
+        portalInRange = false;
         if (!IsPlaying || player == null || portalPositions.Count == 0) return;
-        if (portalCooldownTimer > 0f) return;
 
         Vector3 pp = player.transform.position;
         if (Mathf.Abs(pp.y - 0.1f) > 3.5f) return;
 
+        bool inRange = false;
         for (int i = 0; i < portalPositions.Count; i++)
         {
             Vector3 pc = portalPositions[i];
             float dx = pc.x - pp.x;
             float dz = pc.z - pp.z;
-            if (dx * dx + dz * dz > portalRadius * portalRadius) continue;
-            TeleportPlayer(pp);
-            return;
+            if (dx * dx + dz * dz <= portalRadius * portalRadius) { inRange = true; break; }
         }
+        portalInRange = inRange;
+
+        if (!inRange) return;
+        if (portalCooldownTimer > 0f) return;
+        if (Input.GetKeyDown(KeyCode.F)) TeleportPlayer(pp);
     }
 
     void TeleportPlayer(Vector3 from)
@@ -1194,6 +1200,7 @@ Vector3 PickSpawnCell()
         if (portalFxTimer > 0f) portalFxTimer -= Time.deltaTime;
         AnimatePortals();
         if (player == null || !player.IsPhasing) CheckPortals();
+        else portalInRange = false;
 
         if (player != null && player.transform.position.y < -3f)
         {
@@ -1316,6 +1323,8 @@ Vector3 PickSpawnCell()
     private GUIStyle hudBarStyle;
     private GUIStyle hudRightStyle;
     private GUIStyle hudCenterStyle;
+    private GUIStyle hudPromptStyle;
+    private GUIStyle hudKeyCapStyle;
     private Texture2D hudHeartTex;
     private readonly Dictionary<string, Texture2D> hudTexCache = new Dictionary<string, Texture2D>();
     private float hudScale = -1f;
@@ -1464,6 +1473,8 @@ Vector3 PickSpawnCell()
         hudBarStyle = HudStyle(Mathf.RoundToInt(16f * s), FontStyle.Bold, TextAnchor.MiddleRight);
         hudRightStyle = HudStyle(Mathf.RoundToInt(24f * s), FontStyle.Bold, TextAnchor.MiddleRight);
         hudCenterStyle = HudStyle(Mathf.RoundToInt(19f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
+        hudPromptStyle = HudStyle(Mathf.RoundToInt(28f * s), FontStyle.Bold, TextAnchor.MiddleLeft);
+        hudKeyCapStyle = HudStyle(Mathf.RoundToInt(26f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
     }
 
     void HudText(Rect rect, string text, GUIStyle style, Color color)
@@ -1669,10 +1680,9 @@ Vector3 PickSpawnCell()
             float segFill = Mathf.Clamp01(charge * chargeSlots - i);
             if (segFill > 0.01f)
             {
-                Texture2D segTex = HudRoundTex(iw, ih, Mathf.RoundToInt(ih * 0.5f), energyColor, Color.clear, 0f);
-                GUI.BeginClip(new Rect(seg.x, seg.y, Mathf.Max(1f, seg.width * segFill), seg.height));
-                GUI.DrawTexture(seg, segTex);
-                GUI.EndClip();
+                int fwI = Mathf.Max(2, Mathf.RoundToInt(seg.width * segFill));
+                Texture2D segTex = HudRoundTex(fwI, ih, Mathf.RoundToInt(ih * 0.5f), energyColor, Color.clear, 0f);
+                GUI.DrawTexture(new Rect(seg.x, seg.y, fwI, seg.height), segTex);
             }
         }
 
@@ -1721,6 +1731,32 @@ Vector3 PickSpawnCell()
             else if (player.IsStaminaLocked) buffLine = "体力锁定 " + player.StaminaLockLeft.ToString("0.0") + " 秒";
             if (buffLine.Length > 0)
                 HudText(new Rect(0f, bh - 236f * s, sw, 26f * s), buffLine, hudCenterStyle, new Color(0.55f, 0.95f, 1f));
+        }
+
+        // —— 传送门交互提示：站在门上按 F 跳跃 ——
+        if (IsPlaying && portalInRange && portalCooldownTimer <= 0f)
+        {
+            float pulse = 0.85f + 0.15f * Mathf.Sin(Time.time * 6f);
+            string promptLeft = "按";
+            string promptRight = "跳跃";
+            float keyD = 38f * s;
+            float gap = 12f * s;
+            float lw = hudPromptStyle.CalcSize(new GUIContent(promptLeft)).x;
+            float rw = hudPromptStyle.CalcSize(new GUIContent(promptRight)).x;
+            float totalW = lw + gap + keyD + gap + rw;
+            float plateW = totalW + 36f * s;
+            float plateH = keyD + 18f * s;
+            float plateX = (sw - totalW) * 0.5f - 18f * s;
+            float plateY = bh * 0.63f;
+            HudBox(new Rect(plateX, plateY, plateW, plateH), 13f * s,
+                new Color(0.05f, 0.03f, 0.10f, 0.6f), new Color(0.66f, 0.45f, 1f, 0.55f * pulse), Mathf.Max(1f, 1.3f * s), true);
+            float tx = (sw - totalW) * 0.5f;
+            float ty = plateY + 9f * s;
+            HudTextEx(new Rect(tx, ty, lw, keyD), promptLeft, hudPromptStyle, new Color(1f, 0.97f, 1f), true);
+            Rect keyRect = new Rect(tx + lw + gap, ty, keyD, keyD);
+            HudBox(keyRect, 8f * s, new Color(0.36f, 0.16f, 0.78f, 0.92f), new Color(0.88f, 0.76f, 1f, 0.95f * pulse), Mathf.Max(1f, 1.6f * s), false);
+            HudText(keyRect, "F", hudKeyCapStyle, Color.white);
+            HudTextEx(new Rect(keyRect.xMax + gap, ty, rw, keyD), promptRight, hudPromptStyle, new Color(1f, 0.97f, 1f), true);
         }
     }
 
