@@ -3,7 +3,8 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// 追猎者外观：程序化拼装的牛头人刽子手（角尖约 2.4 m），宽肩、低头、手持巨型剁骨刀。
+/// 追猎者外观：程序化拼装的僵尸马头人（耳尖约 2.5 m）。
+/// 长马脸、竖耳、背鬃，穿发黄的白色破衣；左手抡巨型剁骨刀，右前臂断掉、缠布露骨。
 /// 只接管视觉，不碰寻路、命中与网格；追猎者根节点仍在 y=0.9，模型脚底落在局部 -0.9。
 /// 由 MazeChaser 在 BuildVisual 里 Attach。
 /// </summary>
@@ -12,19 +13,24 @@ public class ChaserRig : MonoBehaviour
 {
     public bool IsBuilt { get { return built; } }
 
-    // ---------------- 配色 ----------------
-    static readonly Color C_HIDE       = new Color(0.29f, 0.18f, 0.13f);   // 深褐牛皮
-    static readonly Color C_HIDE_DARK  = new Color(0.13f, 0.08f, 0.06f);
-    static readonly Color C_HIDE_LIGHT = new Color(0.34f, 0.22f, 0.16f);   // 口鼻 / 关节
-    static readonly Color C_FUR        = new Color(0.09f, 0.06f, 0.05f);   // 鬃毛 / 眉骨
-    static readonly Color C_BONE       = new Color(0.86f, 0.81f, 0.67f);   // 犄角 / 骨刺
-    static readonly Color C_BONE_DARK  = new Color(0.58f, 0.52f, 0.40f);
+    // ---------------- 配色：腐肉、白布、脏鬃、旧铁 ----------------
+    static readonly Color C_SKIN       = new Color(0.55f, 0.58f, 0.46f);   // 灰绿腐肉
+    static readonly Color C_SKIN_LT    = new Color(0.66f, 0.68f, 0.55f);   // 口鼻 / 手背
+    static readonly Color C_SKIN_DK    = new Color(0.37f, 0.40f, 0.31f);   // 凹陷 / 腐斑
+    static readonly Color C_CLOTH      = new Color(0.77f, 0.75f, 0.67f);   // 发黄的白布
+    static readonly Color C_CLOTH_LT   = new Color(0.86f, 0.84f, 0.75f);
+    static readonly Color C_CLOTH_DK   = new Color(0.52f, 0.50f, 0.41f);   // 布边 / 缠布
+    static readonly Color C_DIRT       = new Color(0.34f, 0.30f, 0.23f);   // 泥污 / 麻绳
+    static readonly Color C_HAIR       = new Color(0.12f, 0.10f, 0.08f);   // 鬃毛
+    static readonly Color C_HAIR_LT    = new Color(0.22f, 0.19f, 0.14f);
+    static readonly Color C_BONE       = new Color(0.85f, 0.82f, 0.70f);
+    static readonly Color C_BONE_DARK  = new Color(0.58f, 0.54f, 0.42f);
     static readonly Color C_IRON       = new Color(0.22f, 0.24f, 0.28f);
     static readonly Color C_IRON_DARK  = new Color(0.10f, 0.11f, 0.13f);
-    static readonly Color C_LEATHER    = new Color(0.30f, 0.17f, 0.09f);
-    static readonly Color C_LEATHER_DK = new Color(0.15f, 0.09f, 0.05f);
-    static readonly Color C_BLOOD      = new Color(0.36f, 0.03f, 0.03f);
-    static readonly Color C_BRASS      = new Color(0.66f, 0.48f, 0.18f);
+    static readonly Color C_LEATHER    = new Color(0.28f, 0.20f, 0.13f);
+    static readonly Color C_LEATHER_DK = new Color(0.14f, 0.10f, 0.07f);
+    static readonly Color C_BLOOD      = new Color(0.38f, 0.04f, 0.04f);
+    static readonly Color C_BRASS      = new Color(0.58f, 0.44f, 0.20f);
     static readonly Color C_STEEL      = new Color(0.33f, 0.36f, 0.40f);
     static readonly Color C_EYE        = new Color(1.00f, 0.06f, 0.04f);
     static readonly Color C_HOT        = new Color(0.86f, 0.16f, 0.03f);
@@ -34,7 +40,7 @@ public class ChaserRig : MonoBehaviour
     Transform bodyRoot;
     Transform torsoPivot;
     Transform headPivot;
-    Transform armL, armR, foreL, foreR;
+    Transform armL, armR, foreL, foreR;   // armL = 持刀臂；armR = 断手侧
     Transform legL, legR, shinL, shinR, footL, footR;
     Transform weaponPivot;
     Transform shadowT;
@@ -119,41 +125,47 @@ public class ChaserRig : MonoBehaviour
 
     void BuildLegs()
     {
-        // 髋 1.02 → 膝 0.54 → 蹄底 0
+        // 髋 1.02 → 膝 0.54 → 脚底 0；白色脏裤，左小腿裤腿撕开
         legL = Node("LegL", bodyRoot, new Vector3(-0.27f, 1.02f, 0f));
         legL.localRotation = Quaternion.Euler(0f, 0f, -3f);
-        Capsule("ThighL", legL, new Vector3(0f, -0.23f, 0f), 0.175f, 0.50f, C_HIDE);
-        Sphere("KneeL", legL, new Vector3(0f, -0.48f, 0.02f), new Vector3(0.34f, 0.32f, 0.34f), C_HIDE_LIGHT);
-        Sphere("KneeIronL", legL, new Vector3(0f, -0.47f, 0.10f), new Vector3(0.28f, 0.24f, 0.20f), C_IRON);
+        Capsule("TrouserL", legL, new Vector3(0f, -0.23f, 0f), 0.175f, 0.50f, C_CLOTH);
+        Sphere("KneeL", legL, new Vector3(0f, -0.48f, 0.02f), new Vector3(0.34f, 0.32f, 0.34f), C_CLOTH_DK);
+        Box("TrouserDirtL", legL, new Vector3(0.01f, -0.36f, 0.15f), new Vector3(0.16f, 0.18f, 0.02f), C_DIRT);
+        Sphere("KneeBoneL", legL, new Vector3(0f, -0.47f, 0.10f), new Vector3(0.15f, 0.13f, 0.11f), C_SKIN_DK);
 
         shinL = Node("ShinL", legL, new Vector3(0f, -0.48f, 0.02f));
-        Capsule("ShinL", shinL, new Vector3(0f, -0.20f, 0f), 0.125f, 0.40f, C_HIDE);
-        Cylinder("GreaveL", shinL, new Vector3(0f, -0.16f, 0.015f), 0.145f, 0.20f, C_IRON);
+        Capsule("ShinL", shinL, new Vector3(0f, -0.20f, 0f), 0.125f, 0.40f, C_SKIN);   // 裤子撕到膝盖下
+        Sphere("ShinBoneL", shinL, new Vector3(0.055f, -0.16f, 0.115f), new Vector3(0.09f, 0.17f, 0.05f), C_BONE_DARK);
+        Cylinder("ShinCuffL", shinL, new Vector3(0f, -0.02f, 0f), 0.15f, 0.10f, C_CLOTH_DK);
+        Cylinder("ShinWrapL", shinL, new Vector3(0f, -0.32f, 0f), 0.13f, 0.08f, C_CLOTH_DK);
 
-        footL = Node("HoofL", shinL, new Vector3(0f, -0.40f, 0f));
-        BuildHoof("L", footL);
+        footL = Node("FootL", shinL, new Vector3(0f, -0.40f, 0f));
+        BuildFoot("L", footL);
 
         legR = Node("LegR", bodyRoot, new Vector3(0.27f, 1.02f, 0f));
         legR.localRotation = Quaternion.Euler(0f, 0f, 3f);
-        Capsule("ThighR", legR, new Vector3(0f, -0.23f, 0f), 0.175f, 0.50f, C_HIDE);
-        Sphere("KneeR", legR, new Vector3(0f, -0.48f, 0.02f), new Vector3(0.34f, 0.32f, 0.34f), C_HIDE_LIGHT);
-        Sphere("KneeIronR", legR, new Vector3(0f, -0.47f, 0.10f), new Vector3(0.28f, 0.24f, 0.20f), C_IRON);
+        Capsule("TrouserR", legR, new Vector3(0f, -0.23f, 0f), 0.175f, 0.50f, C_CLOTH);
+        Sphere("KneeR", legR, new Vector3(0f, -0.48f, 0.02f), new Vector3(0.34f, 0.32f, 0.34f), C_CLOTH_DK);
+        Box("TrouserDirtR", legR, new Vector3(-0.06f, -0.28f, 0.14f), new Vector3(0.14f, 0.20f, 0.02f), C_DIRT);
 
         shinR = Node("ShinR", legR, new Vector3(0f, -0.48f, 0.02f));
-        Capsule("ShinR", shinR, new Vector3(0f, -0.20f, 0f), 0.125f, 0.40f, C_HIDE);
-        Cylinder("GreaveR", shinR, new Vector3(0f, -0.16f, 0.015f), 0.145f, 0.20f, C_IRON);
+        Capsule("ShinR", shinR, new Vector3(0f, -0.20f, 0f), 0.125f, 0.40f, C_CLOTH_DK);
+        Cylinder("ShinCuffR", shinR, new Vector3(0f, -0.36f, 0f), 0.14f, 0.10f, C_CLOTH);
+        Box("ShinBloodR", shinR, new Vector3(0.05f, -0.12f, 0.13f), new Vector3(0.08f, 0.14f, 0.02f), C_BLOOD);
 
-        footR = Node("HoofR", shinR, new Vector3(0f, -0.40f, 0f));
-        BuildHoof("R", footR);
+        footR = Node("FootR", shinR, new Vector3(0f, -0.40f, 0f));
+        BuildFoot("R", footR);
     }
 
-    void BuildHoof(string side, Transform parent)
+    void BuildFoot(string side, Transform parent)
     {
-        // 两瓣蹄子：中间留缝，俯视时是两条深色短柱
-        Box("HoofTop" + side, parent, new Vector3(0f, 0.045f, 0.02f), new Vector3(0.26f, 0.12f, 0.30f), C_HIDE_DARK);
-        Box("ToeA" + side, parent, new Vector3(-0.062f, -0.03f, 0.11f), new Vector3(0.13f, 0.16f, 0.26f), C_IRON_DARK);
-        Box("ToeB" + side, parent, new Vector3(0.062f, -0.03f, 0.11f), new Vector3(0.13f, 0.16f, 0.26f), C_IRON_DARK);
-        Box("Heel" + side, parent, new Vector3(0f, -0.02f, -0.08f), new Vector3(0.20f, 0.13f, 0.12f), C_IRON_DARK);
+        // 赤脚：脚背 + 三根脚趾，脚底落在地面附近
+        Box("Foot" + side, parent, new Vector3(0f, -0.06f, 0.03f), new Vector3(0.22f, 0.12f, 0.32f), C_SKIN);
+        Box("Heel" + side, parent, new Vector3(0f, -0.055f, -0.10f), new Vector3(0.17f, 0.13f, 0.10f), C_SKIN_DK);
+        for (int i = 0; i < 3; i++)
+            Box("Toe" + side + i, parent, new Vector3(-0.07f + i * 0.07f, -0.075f, 0.205f),
+                new Vector3(0.055f, 0.075f, 0.08f), C_SKIN_LT);
+        Sphere("Ankle" + side, parent, new Vector3(0f, 0.02f, -0.02f), new Vector3(0.16f, 0.14f, 0.16f), C_SKIN_DK);
     }
 
     void BuildTorso()
@@ -161,111 +173,135 @@ public class ChaserRig : MonoBehaviour
         torsoPivot = Node("TorsoPivot", bodyRoot, new Vector3(0f, 1.02f, 0f));
         torsoPivot.localRotation = Quaternion.Euler(9f, 0f, 0f);
 
-        // 盆骨 / 腹部 / 桶状胸腔
-        Sphere("Pelvis", torsoPivot, new Vector3(0f, 0.03f, 0f), new Vector3(0.64f, 0.46f, 0.52f), C_HIDE);
-        Sphere("Belly", torsoPivot, new Vector3(0f, 0.27f, 0.10f), new Vector3(0.66f, 0.50f, 0.56f), C_HIDE_LIGHT);
-        Capsule("Chest", torsoPivot, new Vector3(0f, 0.52f, 0.01f), 0.34f, 0.76f, C_HIDE);
-        Sphere("ChestBulk", torsoPivot, new Vector3(0f, 0.60f, 0.03f), new Vector3(0.84f, 0.62f, 0.66f), C_HIDE);
+        // 里层腐肉
+        Sphere("Pelvis", torsoPivot, new Vector3(0f, 0.03f, 0f), new Vector3(0.60f, 0.44f, 0.50f), C_SKIN_DK);
+        Sphere("Belly", torsoPivot, new Vector3(0f, 0.26f, 0.06f), new Vector3(0.62f, 0.48f, 0.54f), C_SKIN);
 
-        // 肩背的鬃毛，压住头和肩的连接
-        Sphere("Mantle", torsoPivot, new Vector3(0f, 0.80f, -0.03f), new Vector3(1.00f, 0.30f, 0.60f), C_FUR);
-        Sphere("ManeBack", torsoPivot, new Vector3(0f, 0.68f, -0.28f), new Vector3(0.54f, 0.48f, 0.26f), C_FUR);
+        // 白色破衣：胸、腹、下摆
+        Sphere("TunicChest", torsoPivot, new Vector3(0f, 0.55f, 0.02f), new Vector3(0.80f, 0.58f, 0.64f), C_CLOTH);
+        Sphere("TunicBelly", torsoPivot, new Vector3(0f, 0.24f, 0.05f), new Vector3(0.70f, 0.50f, 0.58f), C_CLOTH);
+        Cylinder("TunicSkirt", torsoPivot, new Vector3(0f, -0.13f, 0.02f), 0.36f, 0.44f, C_CLOTH);
 
-        // 皮质腰带 + 铁扣 + 腰布
-        Cylinder("Belt", torsoPivot, new Vector3(0f, 0.08f, 0f), 0.365f, 0.13f, C_LEATHER);
-        Box("Buckle", torsoPivot, new Vector3(0f, 0.08f, 0.345f), new Vector3(0.17f, 0.15f, 0.05f), C_IRON);
-        Box("BucklePin", torsoPivot, new Vector3(0f, 0.08f, 0.372f), new Vector3(0.05f, 0.07f, 0.02f), C_BRASS);
-
-        Box("Apron", torsoPivot, new Vector3(0f, -0.23f, 0.285f), new Vector3(0.52f, 0.64f, 0.055f), C_LEATHER_DK);
-        Box("ApronHem", torsoPivot, new Vector3(0f, -0.53f, 0.285f), new Vector3(0.54f, 0.10f, 0.06f), C_LEATHER);
-        Box("ApronBlood", torsoPivot, new Vector3(-0.07f, -0.33f, 0.318f), new Vector3(0.28f, 0.30f, 0.012f), C_BLOOD);
-
-        // 交叉胸带
-        Box("StrapL", torsoPivot, new Vector3(-0.11f, 0.56f, 0.365f), new Vector3(0.10f, 0.62f, 0.045f),
-            C_LEATHER, Quaternion.Euler(0f, 0f, -20f), false);
-        Box("StrapR", torsoPivot, new Vector3(0.11f, 0.56f, 0.365f), new Vector3(0.10f, 0.62f, 0.045f),
-            C_LEATHER, Quaternion.Euler(0f, 0f, 20f), false);
-        Box("StrapBuckle", torsoPivot, new Vector3(0f, 0.58f, 0.395f), new Vector3(0.14f, 0.11f, 0.03f), C_BRASS);
-
-        // 胸口的血色战纹，近看是两道斜杠
-        Box("WarPaintA", torsoPivot, new Vector3(-0.04f, 0.66f, 0.385f), new Vector3(0.40f, 0.055f, 0.012f),
-            C_BLOOD, Quaternion.Euler(0f, 0f, -14f), false);
-        Box("WarPaintB", torsoPivot, new Vector3(0.05f, 0.55f, 0.385f), new Vector3(0.34f, 0.045f, 0.012f),
-            C_BLOOD, Quaternion.Euler(0f, 0f, 12f), false);
-
-        // 腰带正中挂一枚骨制小头骨
-        Sphere("BeltSkull", torsoPivot, new Vector3(0f, 0.015f, 0.355f), new Vector3(0.17f, 0.15f, 0.12f), C_BONE_DARK);
-        Sphere("BeltSkullEyeL", torsoPivot, new Vector3(-0.045f, 0.025f, 0.412f), new Vector3(0.045f, 0.045f, 0.03f), C_IRON_DARK);
-        Sphere("BeltSkullEyeR", torsoPivot, new Vector3(0.045f, 0.025f, 0.412f), new Vector3(0.045f, 0.045f, 0.03f), C_IRON_DARK);
-
-        // 背脊上的两根小骨刺
-        for (int i = 0; i < 2; i++)
+        // 下摆的破布条，一圈长短不齐
+        for (int i = 0; i < 7; i++)
         {
-            Sphere("SpineSpike" + i, torsoPivot, new Vector3(0f, 0.64f + i * 0.17f, -0.34f),
-                new Vector3(0.10f, 0.30f, 0.10f), C_BONE_DARK);
+            float a = i * Mathf.PI * 2f / 7f;
+            float r = 0.355f;
+            Transform strip = Box("HemStrip" + i, torsoPivot,
+                new Vector3(Mathf.Cos(a) * r, -0.34f - (i % 2) * 0.035f, 0.02f + Mathf.Sin(a) * r),
+                new Vector3(0.075f, 0.16f, 0.02f), i % 3 == 0 ? C_CLOTH_DK : C_CLOTH);
+            strip.localRotation = Quaternion.Euler(0f, 90f - a * Mathf.Rad2Deg, 0f);
         }
+
+        // 泥污下摆与血渍
+        Box("HemDirtA", torsoPivot, new Vector3(-0.12f, -0.30f, 0.345f), new Vector3(0.22f, 0.10f, 0.015f), C_DIRT, Quaternion.Euler(0f, 0f, -6f), false);
+        Box("HemDirtB", torsoPivot, new Vector3(0.14f, -0.28f, 0.34f), new Vector3(0.16f, 0.09f, 0.015f), C_DIRT, Quaternion.Euler(0f, 0f, 5f), false);
+
+        // 领口
+        Box("CollarL", torsoPivot, new Vector3(-0.10f, 0.77f, 0.29f), new Vector3(0.15f, 0.16f, 0.05f), C_CLOTH_LT, Quaternion.Euler(0f, 0f, 32f), false);
+        Box("CollarR", torsoPivot, new Vector3(0.10f, 0.77f, 0.29f), new Vector3(0.15f, 0.16f, 0.05f), C_CLOTH_LT, Quaternion.Euler(0f, 0f, -32f), false);
+        Box("CollarGap", torsoPivot, new Vector3(0f, 0.74f, 0.305f), new Vector3(0.10f, 0.16f, 0.02f), C_SKIN_DK);
+
+        // 三颗旧纽扣
+        for (int i = 0; i < 3; i++)
+            Sphere("Button" + i, torsoPivot, new Vector3(0.02f, 0.63f - i * 0.14f, 0.345f),
+                new Vector3(0.045f, 0.045f, 0.02f), C_IRON_DARK);
+
+        // 胸口血渍：大小不一的三块，加一道往下淌的血痕
+        Box("ChestBloodA", torsoPivot, new Vector3(0.15f, 0.57f, 0.338f), new Vector3(0.17f, 0.22f, 0.012f), C_BLOOD, Quaternion.Euler(0f, 0f, -16f), false);
+        Box("ChestBloodB", torsoPivot, new Vector3(0.02f, 0.46f, 0.340f), new Vector3(0.09f, 0.17f, 0.012f), C_BLOOD, Quaternion.Euler(0f, 0f, 9f), false);
+        Box("ChestBloodC", torsoPivot, new Vector3(0.10f, 0.33f, 0.340f), new Vector3(0.025f, 0.14f, 0.012f), C_BLOOD, Quaternion.Euler(0f, 0f, 3f), false);
+
+        // 左胸衣服撕开，露出三根长短不一的肋骨
+        Box("ChestRip", torsoPivot, new Vector3(-0.21f, 0.46f, 0.315f), new Vector3(0.20f, 0.20f, 0.02f), C_IRON_DARK, Quaternion.Euler(0f, 0f, 6f), false);
+        Box("Rib0", torsoPivot, new Vector3(-0.225f, 0.398f, 0.334f), new Vector3(0.115f, 0.022f, 0.018f), C_BONE_DARK, Quaternion.Euler(0f, 0f, 9f), false);
+        Box("Rib1", torsoPivot, new Vector3(-0.230f, 0.462f, 0.336f), new Vector3(0.135f, 0.022f, 0.018f), C_BONE_DARK, Quaternion.Euler(0f, 0f, 13f), false);
+        Box("Rib2", torsoPivot, new Vector3(-0.220f, 0.520f, 0.334f), new Vector3(0.100f, 0.022f, 0.018f), C_BONE_DARK, Quaternion.Euler(0f, 0f, 7f), false);
+
+        // 麻绳腰带 + 绳结 + 两截垂下的绳头
+        Cylinder("RopeBelt", torsoPivot, new Vector3(0f, 0.05f, 0f), 0.375f, 0.075f, C_DIRT);
+        Sphere("RopeKnot", torsoPivot, new Vector3(0.04f, 0.05f, 0.355f), new Vector3(0.15f, 0.10f, 0.10f), C_DIRT);
+        Box("RopeTailA", torsoPivot, new Vector3(0.08f, -0.08f, 0.355f), new Vector3(0.05f, 0.22f, 0.03f), C_DIRT, Quaternion.Euler(0f, 0f, -8f), false);
+        Box("RopeTailB", torsoPivot, new Vector3(-0.01f, -0.06f, 0.36f), new Vector3(0.04f, 0.18f, 0.03f), C_DIRT, Quaternion.Euler(0f, 0f, 6f), false);
+
+        // 沿脖颈垂到后背的鬃毛
+        Sphere("BackMane0", torsoPivot, new Vector3(0f, 0.96f, -0.22f), new Vector3(0.24f, 0.22f, 0.16f), C_HAIR);
+        Sphere("BackMane1", torsoPivot, new Vector3(0f, 0.82f, -0.29f), new Vector3(0.22f, 0.26f, 0.14f), C_HAIR);
+        Sphere("BackMane2", torsoPivot, new Vector3(0f, 0.62f, -0.32f), new Vector3(0.17f, 0.26f, 0.12f), C_HAIR);
+        Sphere("BackMane3", torsoPivot, new Vector3(0f, 0.42f, -0.32f), new Vector3(0.13f, 0.22f, 0.10f), C_HAIR);
+        Box("ManeStrand", torsoPivot, new Vector3(0.03f, 0.30f, -0.33f), new Vector3(0.05f, 0.30f, 0.05f), C_HAIR_LT, Quaternion.Euler(0f, 0f, 4f), false);
+
+        // 白布上的泥污和干涸血斑，破掉“干净白袍”的整洁感
+        Box("GrimeChest", torsoPivot, new Vector3(-0.19f, 0.18f, 0.338f), new Vector3(0.14f, 0.08f, 0.010f), C_DIRT, Quaternion.Euler(0f, 0f, 13f), false);
+        Box("GrimeBelly", torsoPivot, new Vector3(0.19f, 0.10f, 0.342f), new Vector3(0.10f, 0.07f, 0.010f), C_DIRT, Quaternion.Euler(0f, 0f, -9f), false);
+        Box("GrimeSkirt", torsoPivot, new Vector3(-0.11f, -0.18f, 0.338f), new Vector3(0.12f, 0.06f, 0.010f), C_DIRT, Quaternion.Euler(0f, 0f, 4f), false);
+        Box("BloodDryChest", torsoPivot, new Vector3(-0.06f, 0.65f, 0.344f), new Vector3(0.07f, 0.06f, 0.010f), C_BLOOD, Quaternion.Euler(0f, 0f, -5f), false);
     }
 
     void BuildArms()
     {
-        // 左臂：空手，垂在身侧，拳头大
+        // 左臂：持刀臂。白袖，袖口撕开，露小臂
         armL = Node("ArmL", torsoPivot, new Vector3(-0.46f, 0.78f, 0f));
-        armL.localRotation = Quaternion.Euler(-4f, 0f, -10f);
-        Sphere("ShoulderL", armL, Vector3.zero, new Vector3(0.36f, 0.34f, 0.36f), C_HIDE);
-        Capsule("UpperArmL", armL, new Vector3(0f, -0.20f, 0f), 0.155f, 0.38f, C_HIDE);
-        Sphere("ElbowL", armL, new Vector3(0f, -0.39f, 0.02f), new Vector3(0.27f, 0.26f, 0.27f), C_HIDE_LIGHT);
+        armL.localRotation = Quaternion.Euler(-6f, 0f, -13f);
+        Sphere("ShoulderL", armL, new Vector3(0f, -0.015f, 0f), new Vector3(0.33f, 0.30f, 0.33f), C_CLOTH);
+        Capsule("SleeveL", armL, new Vector3(0f, -0.21f, 0f), 0.17f, 0.36f, C_CLOTH);
+        Cylinder("SleeveCuffL", armL, new Vector3(0f, -0.38f, 0f), 0.175f, 0.09f, C_CLOTH_DK);
+        Box("SleeveRagL", armL, new Vector3(-0.10f, -0.42f, 0.05f), new Vector3(0.08f, 0.16f, 0.03f), C_CLOTH_DK, Quaternion.Euler(0f, 0f, -14f), false);
+        Box("SleeveBloodL", armL, new Vector3(0.06f, -0.26f, 0.13f), new Vector3(0.10f, 0.16f, 0.02f), C_BLOOD, Quaternion.Euler(0f, 0f, 8f), false);
+        Box("SleeveDirtL", armL, new Vector3(-0.06f, -0.10f, 0.135f), new Vector3(0.09f, 0.07f, 0.010f), C_DIRT, Quaternion.Euler(0f, 0f, 11f), false);
 
         foreL = Node("ForearmL", armL, new Vector3(0f, -0.39f, 0.02f));
         foreL.localRotation = Quaternion.Euler(-18f, 0f, 0f);
-        Capsule("ForearmL", foreL, new Vector3(0f, -0.16f, 0f), 0.135f, 0.34f, C_HIDE);
-        Cylinder("BracerL", foreL, new Vector3(0f, -0.20f, 0f), 0.155f, 0.17f, C_IRON);
-        Sphere("HandL", foreL, new Vector3(0f, -0.36f, 0.01f), new Vector3(0.23f, 0.25f, 0.23f), C_HIDE_LIGHT);
+        Capsule("ForearmL", foreL, new Vector3(0f, -0.16f, 0f), 0.135f, 0.34f, C_SKIN);
+        Cylinder("WristWrapL", foreL, new Vector3(0f, -0.30f, 0f), 0.145f, 0.08f, C_CLOTH_DK);
+        Sphere("HandL", foreL, new Vector3(0f, -0.36f, 0.01f), new Vector3(0.23f, 0.25f, 0.23f), C_SKIN_LT);
         for (int i = 0; i < 3; i++)
-        {
-            Sphere("KnuckleL" + i, foreL, new Vector3(-0.07f + i * 0.07f, -0.45f, 0.09f),
-                new Vector3(0.055f, 0.075f, 0.055f), C_BONE_DARK);
-        }
+            Sphere("KnuckleL" + i, foreL, new Vector3(-0.07f + i * 0.07f, -0.44f, 0.10f),
+                new Vector3(0.055f, 0.075f, 0.06f), C_SKIN_DK);
 
-        // 臂甲：铁底座 + 三根骨刺，俯视也能靠白尖认出来
-        Sphere("PauldronL", armL, new Vector3(-0.055f, 0.06f, 0f), new Vector3(0.54f, 0.34f, 0.52f), C_IRON);
-        Sphere("SpikeL1", armL, new Vector3(-0.16f, 0.20f, 0.02f), new Vector3(0.10f, 0.30f, 0.10f), C_BONE,
-            Quaternion.Euler(0f, 0f, -28f), false);
-        Sphere("SpikeL2", armL, new Vector3(-0.02f, 0.24f, -0.10f), new Vector3(0.09f, 0.26f, 0.09f), C_BONE);
-        Sphere("SpikeL3", armL, new Vector3(0.08f, 0.18f, 0.10f), new Vector3(0.08f, 0.24f, 0.08f), C_BONE,
-            Quaternion.Euler(18f, 0f, 20f), false);
-
-        // 右臂：持刀臂，抬得更高、更外展
+        // 右臂：断手。上臂正常，前臂在腕部断掉，缠布、露骨、滴血
         armR = Node("ArmR", torsoPivot, new Vector3(0.46f, 0.78f, 0f));
-        armR.localRotation = Quaternion.Euler(-12f, 0f, 14f);
-        Sphere("ShoulderR", armR, Vector3.zero, new Vector3(0.38f, 0.36f, 0.38f), C_HIDE);
-        Capsule("UpperArmR", armR, new Vector3(0f, -0.20f, 0f), 0.16f, 0.38f, C_HIDE);
-        Sphere("ElbowR", armR, new Vector3(0f, -0.39f, 0.02f), new Vector3(0.28f, 0.27f, 0.28f), C_HIDE_LIGHT);
+        armR.localRotation = Quaternion.Euler(-10f, 0f, 17f);
+        Sphere("ShoulderR", armR, new Vector3(0f, -0.015f, 0f), new Vector3(0.33f, 0.30f, 0.33f), C_CLOTH);
+        Capsule("SleeveR", armR, new Vector3(0f, -0.21f, 0f), 0.17f, 0.36f, C_CLOTH);
+        Cylinder("SleeveCuffR", armR, new Vector3(0f, -0.38f, 0f), 0.175f, 0.09f, C_CLOTH_DK);
+        Box("SleeveRagR", armR, new Vector3(0.09f, -0.43f, 0.05f), new Vector3(0.08f, 0.18f, 0.03f), C_CLOTH_DK, Quaternion.Euler(0f, 0f, 16f), false);
+        Box("SleeveBloodR", armR, new Vector3(0.05f, -0.30f, 0.13f), new Vector3(0.11f, 0.14f, 0.02f), C_BLOOD, Quaternion.Euler(0f, 0f, -6f), false);
+        Box("SleeveDirtR", armR, new Vector3(-0.06f, -0.12f, 0.135f), new Vector3(0.08f, 0.07f, 0.010f), C_DIRT, Quaternion.Euler(0f, 0f, -10f), false);
+        // 右肩衣服破开一道口子，露出底下的腐肉，避免两颗白球太整齐
+        Box("ShoulderRipR", armR, new Vector3(0.05f, 0.015f, 0.145f), new Vector3(0.13f, 0.09f, 0.020f), C_SKIN_DK, Quaternion.Euler(0f, 0f, -14f), false);
+        Box("ShoulderRibR", armR, new Vector3(0.06f, 0.015f, 0.158f), new Vector3(0.09f, 0.018f, 0.010f), C_BONE, Quaternion.Euler(0f, 0f, -14f), false);
 
         foreR = Node("ForearmR", armR, new Vector3(0f, -0.39f, 0.02f));
-        foreR.localRotation = Quaternion.Euler(-22f, 0f, 0f);
-        Capsule("ForearmR", foreR, new Vector3(0f, -0.16f, 0f), 0.14f, 0.34f, C_HIDE);
-        Cylinder("BracerR", foreR, new Vector3(0f, -0.20f, 0f), 0.16f, 0.17f, C_IRON);
-        Box("WristStrapR", foreR, new Vector3(0f, -0.30f, 0f), new Vector3(0.24f, 0.05f, 0.24f), C_LEATHER);
-        Sphere("HandR", foreR, new Vector3(0f, -0.36f, 0.01f), new Vector3(0.24f, 0.26f, 0.24f), C_HIDE_LIGHT);
-
-        Sphere("PauldronR", armR, new Vector3(0.06f, 0.07f, 0f), new Vector3(0.56f, 0.36f, 0.54f), C_IRON);
-        Sphere("SpikeR1", armR, new Vector3(0.17f, 0.22f, 0.02f), new Vector3(0.11f, 0.32f, 0.11f), C_BONE,
-            Quaternion.Euler(0f, 0f, 30f), false);
-        Sphere("SpikeR2", armR, new Vector3(0.03f, 0.26f, -0.10f), new Vector3(0.10f, 0.28f, 0.10f), C_BONE);
-        Sphere("SpikeR3", armR, new Vector3(-0.06f, 0.19f, 0.10f), new Vector3(0.08f, 0.24f, 0.08f), C_BONE,
-            Quaternion.Euler(15f, 0f, -18f), false);
+        foreR.localRotation = Quaternion.Euler(-10f, 0f, 0f);
+        Capsule("StumpR", foreR, new Vector3(0f, -0.12f, 0f), 0.135f, 0.24f, C_SKIN);
+        Cylinder("BandageR0", foreR, new Vector3(0f, -0.17f, 0f), 0.15f, 0.08f, C_CLOTH);
+        Cylinder("BandageR1", foreR, new Vector3(0f, -0.225f, 0f), 0.15f, 0.08f, C_CLOTH_DK);
+        Sphere("StumpCapR", foreR, new Vector3(0f, -0.27f, 0f), new Vector3(0.19f, 0.13f, 0.19f), C_SKIN_DK);
+        Cylinder("StumpBoneR", foreR, new Vector3(0.02f, -0.30f, 0.03f), 0.035f, 0.13f, C_BONE, Quaternion.Euler(6f, 0f, -8f));
+        Cylinder("StumpBoneR2", foreR, new Vector3(-0.055f, -0.295f, 0.01f), 0.022f, 0.10f, C_BONE, Quaternion.Euler(-14f, 0f, 18f));
+        Box("StumpBloodR", foreR, new Vector3(0f, -0.27f, 0.10f), new Vector3(0.13f, 0.08f, 0.02f), C_BLOOD, Quaternion.identity, false);
+        Box("StumpDripR", foreR, new Vector3(0.04f, -0.37f, 0.05f), new Vector3(0.022f, 0.10f, 0.018f), C_BLOOD, Quaternion.Euler(0f, 0f, 3f), false);
+        Sphere("StumpDropR", foreR, new Vector3(0.045f, -0.425f, 0.05f), new Vector3(0.03f, 0.04f, 0.03f), C_BLOOD);
     }
 
     void BuildWeapon()
     {
-        weaponPivot = Node("Cleaver", foreR, new Vector3(0f, -0.36f, 0.02f));
-        weaponBaseRot = Quaternion.Euler(18f, 0f, -26f);
+        // 左手持刀：整把剁骨刀挂在左前臂的腕部
+        weaponPivot = Node("Cleaver", foreL, new Vector3(0f, -0.36f, 0.02f));
+        weaponBaseRot = Quaternion.Euler(18f, 0f, 44f);
         weaponPivot.localRotation = weaponBaseRot;
 
         // 握柄
         Cylinder("Handle", weaponPivot, new Vector3(0f, 0.13f, 0f), 0.045f, 0.58f, C_LEATHER_DK);
         Cylinder("GripWrap", weaponPivot, new Vector3(0f, 0.08f, 0f), 0.052f, 0.20f, C_LEATHER);
         Sphere("Pommel", weaponPivot, new Vector3(0f, -0.17f, 0f), new Vector3(0.12f, 0.12f, 0.12f), C_IRON);
+
+        // 扣在柄上的三节指骨与拇指
+        for (int i = 0; i < 3; i++)
+            Box("FingerL" + i, weaponPivot, new Vector3(-0.02f + i * 0.02f, 0.02f, 0.075f),
+                new Vector3(0.075f, 0.045f, 0.085f), C_SKIN_LT, Quaternion.Euler(0f, 0f, i * 6f), false);
+        Box("ThumbL", weaponPivot, new Vector3(0.06f, 0.08f, 0.05f), new Vector3(0.05f, 0.10f, 0.05f), C_SKIN_DK, Quaternion.Euler(0f, 0f, -20f), false);
 
         // 护手
         Box("Guard", weaponPivot, new Vector3(0f, 0.44f, 0.02f), new Vector3(0.30f, 0.07f, 0.12f), C_IRON);
@@ -274,72 +310,51 @@ public class ChaserRig : MonoBehaviour
 
         // 刀背 + 刀身 + 刃口
         Box("BladeSpine", weaponPivot, new Vector3(0f, 0.89f, -0.015f), new Vector3(0.085f, 0.82f, 0.09f), C_IRON_DARK);
-        Box("Blade", weaponPivot, new Vector3(0f, 0.82f, 0.25f), new Vector3(0.055f, 0.62f, 0.55f),
-            C_STEEL, Quaternion.identity, false);
-        Box("BladeTip", weaponPivot, new Vector3(0f, 1.17f, 0.33f), new Vector3(0.056f, 0.12f, 0.26f),
-            C_STEEL, Quaternion.Euler(-30f, 0f, 0f), false);
-        Box("CuttingEdge", weaponPivot, new Vector3(0f, 0.82f, 0.50f), new Vector3(0.058f, 0.58f, 0.030f),
-            C_HOT, Quaternion.identity, true, false);
+        Box("Blade", weaponPivot, new Vector3(0f, 0.82f, 0.25f), new Vector3(0.055f, 0.62f, 0.55f), C_STEEL, Quaternion.identity, false);
+        Box("BladeTip", weaponPivot, new Vector3(0f, 1.17f, 0.33f), new Vector3(0.056f, 0.12f, 0.26f), C_STEEL, Quaternion.Euler(-30f, 0f, 0f), false);
+        Box("CuttingEdge", weaponPivot, new Vector3(0f, 0.82f, 0.50f), new Vector3(0.058f, 0.58f, 0.030f), C_HOT, Quaternion.identity, true, false);
 
         // 刀面血锈 + 铆钉
-        Box("BladeRustA", weaponPivot, new Vector3(-0.031f, 0.70f, 0.44f), new Vector3(0.008f, 0.14f, 0.07f),
-            C_BLOOD, Quaternion.identity, false);
-        Box("BladeRustB", weaponPivot, new Vector3(0.031f, 0.90f, 0.47f), new Vector3(0.008f, 0.10f, 0.05f),
-            C_BLOOD, Quaternion.identity, false);
+        Box("BladeRustA", weaponPivot, new Vector3(-0.031f, 0.70f, 0.44f), new Vector3(0.008f, 0.14f, 0.07f), C_BLOOD, Quaternion.identity, false);
+        Box("BladeRustB", weaponPivot, new Vector3(0.031f, 0.90f, 0.47f), new Vector3(0.008f, 0.10f, 0.05f), C_BLOOD, Quaternion.identity, false);
         for (int i = 0; i < 3; i++)
-        {
             Sphere("Rivet" + i, weaponPivot, new Vector3(0.035f, 0.58f + i * 0.30f, 0.02f),
                 new Vector3(0.055f, 0.055f, 0.055f), C_BRASS);
-        }
 
-        // 刀柄尾端的铁环，增加“刑具”的感觉
+        // 刀柄尾端的铁环
         Box("ChainLink", weaponPivot, new Vector3(0f, -0.24f, 0.02f), new Vector3(0.10f, 0.12f, 0.03f), C_IRON);
     }
 
     void BuildHead()
     {
-        headPivot = Node("HeadPivot", torsoPivot, new Vector3(0f, 1.00f, 0.06f));
-        headPivot.localRotation = Quaternion.Euler(-7f, 0f, 0f);
+        headPivot = Node("HeadPivot", torsoPivot, new Vector3(0f, 1.015f, 0.10f));
+        headPivot.localRotation = Quaternion.Euler(-4f, 0f, 0f);
 
-        // 脖子 + 带骨刺的项圈
-        Cylinder("Neck", torsoPivot, new Vector3(0f, 0.94f, 0.03f), 0.19f, 0.20f, C_HIDE);
-        Cylinder("Collar", torsoPivot, new Vector3(0f, 0.93f, 0.03f), 0.245f, 0.11f, C_IRON);
-        for (int i = 0; i < 8; i++)
-        {
-            float a = i * Mathf.PI * 2f / 8f;
-            Vector3 dir = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
-            Transform sp = Sphere("CollarSpike" + i, torsoPivot,
-                new Vector3(dir.x * 0.24f, 0.93f, 0.03f + dir.z * 0.24f), new Vector3(0.09f, 0.09f, 0.24f), C_BONE_DARK);
-            sp.localRotation = Quaternion.LookRotation(dir, Vector3.up);
-        }
+        // 脖子：腐肉 + 领口
+        Cylinder("Neck", torsoPivot, new Vector3(0f, 0.93f, 0.02f), 0.19f, 0.22f, C_SKIN);
+        Cylinder("NeckWrap", torsoPivot, new Vector3(0f, 0.87f, 0.02f), 0.215f, 0.12f, C_CLOTH_DK);
+        Cylinder("ShirtCollar", torsoPivot, new Vector3(0f, 0.81f, 0.02f), 0.245f, 0.10f, C_CLOTH_LT);
 
-        // 牛头：宽颅骨、前突口鼻、深眼窝
-        Sphere("Skull", headPivot, new Vector3(0f, 0.08f, 0f), new Vector3(0.50f, 0.44f, 0.52f), C_HIDE);
-        Sphere("Forehead", headPivot, new Vector3(0f, 0.20f, 0.12f), new Vector3(0.38f, 0.16f, 0.30f), C_FUR);
-        Sphere("Muzzle", headPivot, new Vector3(0f, -0.05f, 0.30f), new Vector3(0.38f, 0.30f, 0.38f), C_HIDE_LIGHT);
-        Sphere("Nose", headPivot, new Vector3(0f, -0.02f, 0.47f), new Vector3(0.28f, 0.16f, 0.13f), new Color(0.10f, 0.07f, 0.06f));
-        Sphere("NostrilL", headPivot, new Vector3(-0.075f, -0.02f, 0.535f), new Vector3(0.065f, 0.045f, 0.03f), C_IRON_DARK);
-        Sphere("NostrilR", headPivot, new Vector3(0.075f, -0.02f, 0.535f), new Vector3(0.065f, 0.045f, 0.03f), C_IRON_DARK);
+        // 马头：宽颅骨 + 前拉的长脸 + 长口鼻
+        Sphere("Skull", headPivot, new Vector3(0f, 0.08f, 0.02f), new Vector3(0.44f, 0.40f, 0.44f), C_SKIN);
+        Sphere("Forehead", headPivot, new Vector3(0f, 0.19f, 0.06f), new Vector3(0.36f, 0.20f, 0.34f), C_SKIN_DK);
+        Sphere("Face", headPivot, new Vector3(0f, -0.03f, 0.24f), new Vector3(0.32f, 0.34f, 0.34f), C_SKIN);
+        Sphere("Muzzle", headPivot, new Vector3(0f, -0.13f, 0.40f), new Vector3(0.27f, 0.26f, 0.30f), C_SKIN_LT);
+        Sphere("Nose", headPivot, new Vector3(0f, -0.20f, 0.535f), new Vector3(0.26f, 0.18f, 0.14f), C_SKIN_DK);
+        Sphere("NostrilL", headPivot, new Vector3(-0.07f, -0.21f, 0.592f), new Vector3(0.06f, 0.05f, 0.03f), C_IRON_DARK);
+        Sphere("NostrilR", headPivot, new Vector3(0.07f, -0.21f, 0.592f), new Vector3(0.06f, 0.05f, 0.03f), C_IRON_DARK);
 
-        Box("Jaw", headPivot, new Vector3(0f, -0.17f, 0.30f), new Vector3(0.32f, 0.13f, 0.30f), C_HIDE_DARK);
-        Box("MouthGap", headPivot, new Vector3(0f, -0.115f, 0.435f), new Vector3(0.25f, 0.045f, 0.025f), C_FUR);
-        for (int i = 0; i < 4; i++)
-        {
-            float x = -0.105f + i * 0.07f;
-            Box("Tooth" + i, headPivot, new Vector3(x, -0.105f, 0.442f), new Vector3(0.032f, 0.075f, 0.028f), C_BONE);
-        }
-        // 从下颚向上翘的獠牙
-        Sphere("TuskL", headPivot, new Vector3(-0.155f, -0.12f, 0.38f), new Vector3(0.06f, 0.21f, 0.06f), C_BONE,
-            Quaternion.Euler(0f, 0f, 18f), false);
-        Sphere("TuskR", headPivot, new Vector3(0.155f, -0.12f, 0.38f), new Vector3(0.06f, 0.21f, 0.06f), C_BONE,
-            Quaternion.Euler(0f, 0f, -18f), false);
+        // 鼻梁上的白骨，收窄成一条脊，别糊成一整块白补丁
+        Box("NasalBone", headPivot, new Vector3(0f, 0.015f, 0.35f), new Vector3(0.09f, 0.05f, 0.18f), C_BONE_DARK);
 
-        // 眼睛：鼓在颅骨两侧，带一圈黑眼窝，正面和俯视都能看到红点
-        Sphere("EyeSocketL", headPivot, new Vector3(-0.215f, 0.105f, 0.175f), new Vector3(0.17f, 0.15f, 0.10f), C_FUR);
-        Sphere("EyeSocketR", headPivot, new Vector3(0.215f, 0.105f, 0.175f), new Vector3(0.17f, 0.15f, 0.10f), C_FUR);
-        Sphere("EyeL", headPivot, new Vector3(-0.222f, 0.105f, 0.215f), new Vector3(0.105f, 0.075f, 0.085f), C_EYE,
+        // 两侧颧骨与凹陷的眼窝
+        Sphere("CheekL", headPivot, new Vector3(-0.215f, -0.02f, 0.19f), new Vector3(0.14f, 0.20f, 0.16f), C_SKIN_DK);
+        Sphere("CheekR", headPivot, new Vector3(0.215f, -0.02f, 0.19f), new Vector3(0.14f, 0.20f, 0.16f), C_SKIN_DK);
+        Sphere("EyeSocketL", headPivot, new Vector3(-0.195f, 0.10f, 0.15f), new Vector3(0.17f, 0.16f, 0.12f), C_HAIR);
+        Sphere("EyeSocketR", headPivot, new Vector3(0.195f, 0.10f, 0.15f), new Vector3(0.17f, 0.16f, 0.12f), C_HAIR);
+        Sphere("EyeL", headPivot, new Vector3(-0.205f, 0.10f, 0.195f), new Vector3(0.10f, 0.075f, 0.08f), C_EYE,
             Quaternion.identity, true, false);
-        Sphere("EyeR", headPivot, new Vector3(0.222f, 0.105f, 0.215f), new Vector3(0.105f, 0.075f, 0.085f), C_EYE,
+        Sphere("EyeR", headPivot, new Vector3(0.205f, 0.10f, 0.195f), new Vector3(0.10f, 0.075f, 0.08f), C_EYE,
             Quaternion.identity, true, false);
 
         // 两颗眼球共用同一份材质，熄灯时一起压暗
@@ -350,79 +365,84 @@ public class ChaserRig : MonoBehaviour
             if (eyeMr != null) eyeMat = eyeMr.sharedMaterial;
         }
 
-        // 压低的眉骨，让红眼从眉下透出来
-        Box("BrowL", headPivot, new Vector3(-0.13f, 0.175f, 0.235f), new Vector3(0.24f, 0.075f, 0.10f),
-            C_FUR, Quaternion.Euler(0f, 0f, -12f), false);
-        Box("BrowR", headPivot, new Vector3(0.13f, 0.175f, 0.235f), new Vector3(0.24f, 0.075f, 0.10f),
-            C_FUR, Quaternion.Euler(0f, 0f, 12f), false);
+        // 压低的眉骨
+        Box("BrowL", headPivot, new Vector3(-0.11f, 0.185f, 0.19f), new Vector3(0.19f, 0.06f, 0.12f),
+            C_BONE_DARK, Quaternion.Euler(0f, 0f, -10f), false);
+        Box("BrowR", headPivot, new Vector3(0.11f, 0.185f, 0.19f), new Vector3(0.19f, 0.06f, 0.12f),
+            C_BONE_DARK, Quaternion.Euler(0f, 0f, 10f), false);
 
-        // 耳朵
-        Sphere("EarL", headPivot, new Vector3(-0.275f, 0.05f, -0.01f), new Vector3(0.10f, 0.16f, 0.06f), C_HIDE_LIGHT,
-            Quaternion.Euler(0f, 0f, -20f), false);
-        Sphere("EarR", headPivot, new Vector3(0.275f, 0.05f, -0.01f), new Vector3(0.10f, 0.16f, 0.06f), C_HIDE_LIGHT,
-            Quaternion.Euler(0f, 0f, 20f), false);
+        // 竖耳：耳廓 + 深色内耳
+        Sphere("EarL", headPivot, new Vector3(-0.16f, 0.28f, -0.04f), new Vector3(0.10f, 0.28f, 0.08f),
+            C_SKIN_DK, Quaternion.Euler(-8f, 0f, 18f), false);
+        Sphere("EarInnerL", headPivot, new Vector3(-0.165f, 0.29f, -0.005f), new Vector3(0.05f, 0.19f, 0.03f),
+            C_HAIR, Quaternion.Euler(-8f, 0f, 18f), false);
+        Sphere("EarR", headPivot, new Vector3(0.16f, 0.28f, -0.04f), new Vector3(0.10f, 0.28f, 0.08f),
+            C_SKIN_DK, Quaternion.Euler(-8f, 0f, -18f), false);
+        Sphere("EarInnerR", headPivot, new Vector3(0.165f, 0.29f, -0.005f), new Vector3(0.05f, 0.19f, 0.03f),
+            C_HAIR, Quaternion.Euler(-8f, 0f, -18f), false);
 
-        BuildHorn(true);
-        BuildHorn(false);
-        BuildNoseRing();
+        // 额前鬃毛：向前搭在眉骨上的几绺乱发（不是竖起来的鸡冠）
+        Box("ForelockA", headPivot, new Vector3(-0.075f, 0.235f, 0.185f), new Vector3(0.050f, 0.14f, 0.040f),
+            C_HAIR, Quaternion.Euler(118f, 0f, -14f), false);
+        Box("ForelockB", headPivot, new Vector3(-0.015f, 0.242f, 0.195f), new Vector3(0.055f, 0.16f, 0.040f),
+            C_HAIR_LT, Quaternion.Euler(122f, 0f, 2f), false);
+        Box("ForelockC", headPivot, new Vector3(0.045f, 0.235f, 0.185f), new Vector3(0.045f, 0.13f, 0.035f),
+            C_HAIR, Quaternion.Euler(126f, 0f, 14f), false);
+        Box("ForelockD", headPivot, new Vector3(0.095f, 0.226f, 0.175f), new Vector3(0.035f, 0.10f, 0.030f),
+            C_HAIR, Quaternion.Euler(130f, 0f, 20f), false);
+        Sphere("ManeCrest", headPivot, new Vector3(0f, 0.20f, -0.20f), new Vector3(0.22f, 0.22f, 0.22f), C_HAIR);
+        Sphere("ManeNape", headPivot, new Vector3(0f, 0.02f, -0.25f), new Vector3(0.20f, 0.26f, 0.18f), C_HAIR);
+        Sphere("ManeNape2", headPivot, new Vector3(0f, -0.14f, -0.24f), new Vector3(0.16f, 0.22f, 0.14f), C_HAIR_LT);
 
-        // 双目的加法光晕，永远面向相机（真正的“眼冒红光”）
-        eyeGlowMat = GlowMaterial("ChaserEyeGlow", new Color(1f, 0.09f, 0.05f, 0.85f));
-        eyeGlowL = BuildGlowQuad("EyeGlowL", headPivot, new Vector3(-0.222f, 0.105f, 0.315f), new Vector3(0.23f, 0.17f, 1f), eyeGlowMat);
-        eyeGlowR = BuildGlowQuad("EyeGlowR", headPivot, new Vector3(0.222f, 0.105f, 0.315f), new Vector3(0.23f, 0.17f, 1f), eyeGlowMat);
-
-        // 头略放大：俯视剪影里让角和口鼻压过肩甲
-        headPivot.localScale = Vector3.one * 1.12f;
-    }
-
-    void BuildHorn(bool right)
-    {
-        float s = right ? 1f : -1f;
-        Vector3 p = new Vector3(0.20f * s, 0.17f, 0.03f);
-        Vector3[] dirs =
-        {
-            new Vector3(0.92f * s, 0.26f, 0.12f).normalized,
-            new Vector3(0.60f * s, 0.64f, 0.32f).normalized,
-            new Vector3(0.24f * s, 0.52f, 0.80f).normalized
-        };
-        float[] lens = { 0.20f, 0.22f, 0.22f };
-        float[] radii = { 0.10f, 0.078f, 0.052f };
-        string side = right ? "R" : "L";
-
+        // 腐烂的下颌与露出的牙
+        Box("Jaw", headPivot, new Vector3(0f, -0.335f, 0.33f), new Vector3(0.24f, 0.07f, 0.30f),
+            C_SKIN_DK, Quaternion.Euler(8f, 0f, 0f), false);
+        Box("MouthGap", headPivot, new Vector3(0f, -0.255f, 0.34f), new Vector3(0.22f, 0.06f, 0.28f), C_IRON_DARK);
+        Box("Tongue", headPivot, new Vector3(0f, -0.285f, 0.35f), new Vector3(0.11f, 0.03f, 0.20f), C_BLOOD);
         for (int i = 0; i < 3; i++)
         {
-            Vector3 dir = dirs[i];
-            Vector3 center = p + dir * (lens[i] * 0.5f);
-            Quaternion rot = Quaternion.FromToRotation(Vector3.up, dir);
-            Cylinder("Horn" + side + i, headPivot, center, radii[i], lens[i], i == 2 ? C_BONE_DARK : C_BONE, rot);
-            if (i > 0)
-                Sphere("HornJoint" + side + i, headPivot, p, Vector3.one * (radii[i] * 1.8f), C_BONE);
-            p += dir * lens[i];
+            float z = 0.26f + i * 0.07f;
+            Box("ToothL" + i, headPivot, new Vector3(-0.075f, -0.27f, z), new Vector3(0.045f, 0.07f, 0.045f), C_BONE);
+            Box("ToothR" + i, headPivot, new Vector3(0.075f, -0.27f, z), new Vector3(0.045f, 0.07f, 0.045f), C_BONE);
         }
-        Sphere("HornTip" + side, headPivot, p, new Vector3(0.075f, 0.075f, 0.075f), C_BONE_DARK);
+        Sphere("Chin", headPivot, new Vector3(0f, -0.36f, 0.46f), new Vector3(0.14f, 0.10f, 0.10f), C_SKIN_DK);
+
+        // 残存的马笼头：鼻梁横带 + 两侧颊带 + 断掉的铜环
+        Box("HalterNose", headPivot, new Vector3(0f, -0.10f, 0.50f), new Vector3(0.32f, 0.055f, 0.04f), C_LEATHER);
+        Box("HalterCheekL", headPivot, new Vector3(-0.165f, 0.02f, 0.30f), new Vector3(0.035f, 0.05f, 0.34f), C_LEATHER);
+        Box("HalterCheekR", headPivot, new Vector3(0.165f, 0.02f, 0.30f), new Vector3(0.035f, 0.05f, 0.34f), C_LEATHER);
+        BuildHalterRing();
+
+        // 双目的加法光晕，永远面向相机（真正的“眼冒红光”）
+        eyeGlowMat = GlowMaterial("ChaserEyeGlow", new Color(1f, 0.09f, 0.05f, 0.70f));
+        eyeGlowL = BuildGlowQuad("EyeGlowL", headPivot, new Vector3(-0.205f, 0.10f, 0.265f), new Vector3(0.145f, 0.105f, 1f), eyeGlowMat);
+        eyeGlowR = BuildGlowQuad("EyeGlowR", headPivot, new Vector3(0.205f, 0.10f, 0.265f), new Vector3(0.145f, 0.105f, 1f), eyeGlowMat);
+
+        // 头略放大：俯视剪影里让长脸和竖耳压过肩膀
+        headPivot.localScale = Vector3.one * 1.14f;
     }
 
-    void BuildNoseRing()
+    void BuildHalterRing()
     {
-        GameObject go = new GameObject("NoseRing");
+        GameObject go = new GameObject("HalterRing");
         go.transform.SetParent(headPivot, false);
-        go.transform.localPosition = new Vector3(0f, -0.11f, 0.53f);
+        go.transform.localPosition = new Vector3(-0.205f, -0.11f, 0.46f);
         LineRenderer lr = go.AddComponent<LineRenderer>();
         lr.useWorldSpace = false;
         lr.loop = true;
-        lr.positionCount = 16;
-        lr.widthMultiplier = 0.016f;
+        lr.positionCount = 14;
+        lr.widthMultiplier = 0.012f;
         Material m = new Material(UnlitShader());
         m.color = C_BRASS;
         lr.material = m;
         lr.shadowCastingMode = ShadowCastingMode.Off;
         lr.receiveShadows = false;
-        for (int i = 0; i < 16; i++)
+        for (int i = 0; i < 14; i++)
         {
-            float a = i * Mathf.PI * 2f / 16f;
-            lr.SetPosition(i, new Vector3(Mathf.Cos(a) * 0.07f, Mathf.Sin(a) * 0.09f, 0f));
+            float a = i * Mathf.PI * 2f / 14f;
+            lr.SetPosition(i, new Vector3(0f, Mathf.Sin(a) * 0.055f, Mathf.Cos(a) * 0.055f));
         }
-        mats["nosering"] = m;
+        mats["halterring"] = m;
     }
 
     // =====================================================================
@@ -551,7 +571,7 @@ public class ChaserRig : MonoBehaviour
 
         float s = moving ? Mathf.Sin(walkPhase) : 0f;
 
-        // 腿：沉重、步幅大，蹄子保持贴地
+        // 腿：沉重、步幅大，脚掌保持贴地
         float ampLeg = Mathf.Lerp(6f, 30f, move);
         legL.localRotation = Quaternion.Euler(-s * ampLeg, 0f, -3f);
         legR.localRotation = Quaternion.Euler(s * ampLeg, 0f, 3f);
@@ -563,15 +583,15 @@ public class ChaserRig : MonoBehaviour
         footL.localRotation = Quaternion.Euler(s * ampLeg - bendL, 0f, 0f);
         footR.localRotation = Quaternion.Euler(-s * ampLeg - bendR, 0f, 0f);
 
-        // 手臂：左臂摆动大，持刀臂克制，刀身随呼吸轻晃
+        // 手臂：持刀左臂稳住刀，右断臂随步幅甩动
         float ampArm = ampLeg * 0.55f;
-        armL.localRotation = Quaternion.Euler(-4f + s * ampArm, 0f, -10f);
-        float elbowL = 18f + Mathf.Max(0f, -s) * 10f * move;
-        foreL.localRotation = Quaternion.Euler(-elbowL, 0f, 0f);
+        armL.localRotation = Quaternion.Euler(-6f - s * ampArm * 0.30f, 0f, -13f);
+        foreL.localRotation = Quaternion.Euler(-18f, 0f, 0f);
+        weaponPivot.localRotation = weaponBaseRot * Quaternion.Euler(0f, 0f, -Mathf.Sin(idleTime * 1.5f) * 1.4f);
 
-        armR.localRotation = Quaternion.Euler(-12f - s * ampArm * 0.35f, 0f, 14f);
-        foreR.localRotation = Quaternion.Euler(-22f, 0f, 0f);
-        weaponPivot.localRotation = weaponBaseRot * Quaternion.Euler(0f, 0f, Mathf.Sin(idleTime * 1.5f) * 1.3f);
+        armR.localRotation = Quaternion.Euler(-10f + s * ampArm, 0f, 17f);
+        float elbowR = 14f + Mathf.Max(0f, s) * 9f * move;
+        foreR.localRotation = Quaternion.Euler(-elbowR, 0f, 0f);
 
         // 躯干：前倾、左右压步、呼吸
         float lean = 9f + Mathf.Clamp01(speedSmooth / 8f) * 4f;
@@ -582,7 +602,7 @@ public class ChaserRig : MonoBehaviour
 
         // 头：压低，慢慢左右扫视
         float scan = Mathf.Sin(idleTime * 0.65f) * 5f * (1f - move);
-        Quaternion headTarget = Quaternion.Euler(-lean * 0.62f - 3f + Mathf.Sin(idleTime * 2.1f) * 1.2f, scan - yaw * 0.5f, 0f);
+        Quaternion headTarget = Quaternion.Euler(-lean * 0.55f - 1f + Mathf.Sin(idleTime * 2.1f) * 1.2f, scan - yaw * 0.5f, 0f);
         headPivot.localRotation = Quaternion.Slerp(headPivot.localRotation, headTarget, 1f - Mathf.Exp(-8f * dt));
 
         // 整体的踏步起伏（追猎者根节点自己还有 4 cm 浮动，这里只补一点点）
@@ -620,12 +640,12 @@ public class ChaserRig : MonoBehaviour
         if (eyeGlowMat != null)
         {
             float pulse = 1f + Mathf.Sin(Time.time * 7.5f) * 0.10f * sightK;
-            eyeGlowMat.SetColor("_Color", new Color(1f, 0.09f, 0.05f, 0.85f * sightK * pulse));
+            eyeGlowMat.SetColor("_Color", new Color(1f, 0.09f, 0.05f, 0.70f * sightK * pulse));
 
             // 自定义加法着色器不乘 _Color.a，光晕得靠缩放一起收掉
             float glowScale = Mathf.Max(0.0001f, sightK * pulse);
-            if (eyeGlowL != null) eyeGlowL.localScale = new Vector3(0.23f * glowScale, 0.17f * glowScale, 1f);
-            if (eyeGlowR != null) eyeGlowR.localScale = new Vector3(0.23f * glowScale, 0.17f * glowScale, 1f);
+            if (eyeGlowL != null) eyeGlowL.localScale = new Vector3(0.145f * glowScale, 0.105f * glowScale, 1f);
+            if (eyeGlowR != null) eyeGlowR.localScale = new Vector3(0.145f * glowScale, 0.105f * glowScale, 1f);
         }
         if (eyeMat != null)
         {
@@ -638,7 +658,7 @@ public class ChaserRig : MonoBehaviour
         if (menaceLight != null && !tintOn)
         {
             menaceLight.color = Color.Lerp(new Color(0.70f, 0.22f, 0.09f), lightBaseColor, sightK);
-            menaceLight.intensity = Mathf.Lerp(0.45f, 2.05f, sightK);
+            menaceLight.intensity = Mathf.Lerp(0.45f, 1.55f, sightK);
         }
     }
 
@@ -750,13 +770,14 @@ public class ChaserRig : MonoBehaviour
                 leanX = Mathf.Lerp(36f, 9f, u);
             }
 
-            armR.localRotation = Quaternion.Slerp(armR.localRotation, Quaternion.Euler(armX, 0f, 14f), w);
-            foreR.localRotation = Quaternion.Slerp(foreR.localRotation, Quaternion.Euler(foreX, 0f, 0f), w);
+            armL.localRotation = Quaternion.Slerp(armL.localRotation, Quaternion.Euler(armX, 0f, -14f), w);
+            foreL.localRotation = Quaternion.Slerp(foreL.localRotation, Quaternion.Euler(foreX, 0f, 0f), w);
             weaponPivot.localRotation = Quaternion.Slerp(weaponPivot.localRotation, weaponBaseRot * Quaternion.Euler(wpnX, 0f, 0f), w);
             torsoPivot.localRotation = Quaternion.Slerp(torsoPivot.localRotation, Quaternion.Euler(leanX, 0f, 0f), w);
             headPivot.localRotation = Quaternion.Slerp(headPivot.localRotation, Quaternion.Euler(leanX * 0.25f - 6f, 0f, 0f), w);
-            armL.localRotation = Quaternion.Slerp(armL.localRotation, Quaternion.Euler(-30f - wpnX * 0.25f, 0f, -18f), w);
-            foreL.localRotation = Quaternion.Slerp(foreL.localRotation, Quaternion.Euler(-26f, 0f, 0f), w);
+            // 断臂向后甩，平衡这一刀
+            armR.localRotation = Quaternion.Slerp(armR.localRotation, Quaternion.Euler(12f - armX * 0.12f, 0f, 26f), w);
+            foreR.localRotation = Quaternion.Slerp(foreR.localRotation, Quaternion.Euler(-34f, 0f, 0f), w);
             // 挥砍时人还在向前走：腿继续迈步，只让上身做劈砍，免得看起来像滑行
             float strikeStride = Mathf.Sin(walkPhase) * 20f;
             legL.localRotation = Quaternion.Slerp(legL.localRotation, Quaternion.Euler(-28f + strikeStride, 0f, -6f), w);
@@ -764,19 +785,19 @@ public class ChaserRig : MonoBehaviour
             return;
         }
 
-        // 硬直：把刀横到胸前，左手在刀面上来回来回擦，头低下去看刀
+        // 硬直：刀横在胸前，断腕在刀面上来回来回擦，头低下去看刀
         float r = recoverDur > 0f ? 1f - recoverTimer / recoverDur : 1f;
         float wipe = Mathf.Sin(r * Mathf.PI * 3f) * w;
         float hold = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, 0.10f, r))
                    * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.84f, 1f, r)));
 
-        armR.localRotation = Quaternion.Slerp(armR.localRotation, Quaternion.Euler(-50f, 0f, 32f), hold);
-        foreR.localRotation = Quaternion.Slerp(foreR.localRotation, Quaternion.Euler(-98f, 0f, 0f), hold);
-        weaponPivot.localRotation = Quaternion.Slerp(weaponPivot.localRotation, weaponBaseRot * Quaternion.Euler(6f, 0f, -62f), hold);
-        armL.localRotation = Quaternion.Slerp(armL.localRotation, Quaternion.Euler(-58f, 0f, -6f), hold);
-        foreL.localRotation = Quaternion.Slerp(foreL.localRotation, Quaternion.Euler(-74f + wipe * 32f, 0f, wipe * 14f), hold);
+        armL.localRotation = Quaternion.Slerp(armL.localRotation, Quaternion.Euler(-50f, 0f, -32f), hold);
+        foreL.localRotation = Quaternion.Slerp(foreL.localRotation, Quaternion.Euler(-98f, 0f, 0f), hold);
+        weaponPivot.localRotation = Quaternion.Slerp(weaponPivot.localRotation, weaponBaseRot * Quaternion.Euler(6f, 0f, 62f), hold);
+        armR.localRotation = Quaternion.Slerp(armR.localRotation, Quaternion.Euler(-58f, 0f, 6f), hold);
+        foreR.localRotation = Quaternion.Slerp(foreR.localRotation, Quaternion.Euler(-74f + wipe * 32f, 0f, -wipe * 14f), hold);
         torsoPivot.localRotation = Quaternion.Slerp(torsoPivot.localRotation, Quaternion.Euler(19f + Mathf.Sin(r * Mathf.PI * 2f) * 1.5f, 0f, 0f), hold);
-        headPivot.localRotation = Quaternion.Slerp(headPivot.localRotation, Quaternion.Euler(16f, Mathf.Sin(r * Mathf.PI * 2f) * 3f, 0f), hold);
+        headPivot.localRotation = Quaternion.Slerp(headPivot.localRotation, Quaternion.Euler(16f, Mathf.Sin(r * Mathf.PI * 2f) * 3f, -5f), hold);
         legL.localRotation = Quaternion.Slerp(legL.localRotation, Quaternion.Euler(-6f, 0f, -8f), hold);
         legR.localRotation = Quaternion.Slerp(legR.localRotation, Quaternion.Euler(6f, 0f, 8f), hold);
     }

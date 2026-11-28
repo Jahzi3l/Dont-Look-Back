@@ -201,7 +201,7 @@ public class MazeChaser : MonoBehaviour
     {
         bobPhase = Random.Range(0f, 10f);
 
-        // 程序化牛头人骨架（ChaserRig 自带材质、光效与步态）
+        // 程序化僵尸马头人骨架（ChaserRig 自带材质、光效与步态）
         rig = ChaserRig.Attach(gameObject);
 
         // 脚下红环
