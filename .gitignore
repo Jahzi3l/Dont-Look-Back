@@ -50,3 +50,10 @@ desktop.ini
 
 # 保留所有 .meta（Unity 依赖它们建立资源引用）
 !/[Aa]ssets/**/*.meta
+
+# ===== 截图约定 =====
+# 调试截图不进仓库：临时验证图落 _shots/ 或 Assets/Screenshots/，两处都已忽略。
+# 版本状态图统一放 docs/screenshots/，命名 vX.Y-描述.png。
+/[Aa]ssets/[Ss]creenshots/
+/_shots/
+/_captures/
