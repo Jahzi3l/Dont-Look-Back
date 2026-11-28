@@ -327,20 +327,33 @@ public class SurvivorRig : MonoBehaviour
         bool sprinting = player != null && player.IsSprinting;
         bool fatigued = player != null && player.IsFatigued;
         bool phasing = player != null && player.IsPhasing;
+        float interactK = player != null ? Mathf.Clamp01(player.TrapInteractK) : 0f;
+        float snapK = player != null ? Mathf.Clamp01(player.TrapSnap01) : 0f;
 
         idleTime += dt;
-        if (moving) walkPhase += dt * (4.6f + speedSmooth * 1.55f);
+
+        // 三种步态的清晰差分：
+        //   冲刺 —— 步频更快、迈腿和摆臂都接近两倍，身体压低前倾；
+        //   疲劳 —— 步频掉到六成、步幅收成小碎步，弓着背、手臂垂在身侧；
+        //   正常 —— 原来的基准步态。
+        float cadence = sprinting ? 1.24f : (fatigued ? 0.58f : 1f);
+        if (moving) walkPhase += dt * (4.6f + speedSmooth * 1.55f) * cadence;
 
         float s = moving ? Mathf.Sin(walkPhase) : 0f;
-        float ampLeg = Mathf.Lerp(8f, 38f, move) * (fatigued ? 0.72f : 1f);
-        float ampArm = ampLeg * (sprinting ? 0.95f : 0.72f);
+        float ampLeg = sprinting ? Mathf.Lerp(20f, 56f, move)
+                     : fatigued ? Mathf.Lerp(5f, 20f, move)
+                     : Mathf.Lerp(8f, 38f, move);
+        float ampArm = sprinting ? ampLeg * 1.04f
+                     : fatigued ? ampLeg * 0.40f
+                     : ampLeg * 0.72f;
 
         // 双腿
         legL.localRotation = Quaternion.Euler(-s * ampLeg, 0f, -1.5f);
         legR.localRotation = Quaternion.Euler(s * ampLeg, 0f, 1.5f);
 
-        float bendL = Mathf.Max(0f, Mathf.Sin(walkPhase + 0.55f)) * Mathf.Lerp(4f, 55f, move);
-        float bendR = Mathf.Max(0f, Mathf.Sin(walkPhase + 0.55f + Mathf.PI)) * Mathf.Lerp(4f, 55f, move);
+        float kneeNear = sprinting ? 66f : (fatigued ? 30f : 55f);
+        float bendL = Mathf.Max(0f, Mathf.Sin(walkPhase + 0.55f)) * Mathf.Lerp(4f, kneeNear, move);
+        float bendR = Mathf.Max(0f, Mathf.Sin(walkPhase + 0.55f + Mathf.PI)) * Mathf.Lerp(4f, kneeNear, move);
         shinL.localRotation = Quaternion.Euler(bendL, 0f, 0f);
         shinR.localRotation = Quaternion.Euler(bendR, 0f, 0f);
 
@@ -348,18 +361,26 @@ public class SurvivorRig : MonoBehaviour
         footL.localRotation = Quaternion.Euler(s * ampLeg - bendL, 0f, 0f);
         footR.localRotation = Quaternion.Euler(-s * ampLeg - bendR, 0f, 0f);
 
-        // 双臂：与腿反相，手肘朝前弯
-        armL.localRotation = Quaternion.Euler(s * ampArm, 0f, -4f);
-        armR.localRotation = Quaternion.Euler(-s * ampArm, 0f, 4f);
-        float elbowL = Mathf.Lerp(8f, 24f, move) + Mathf.Max(0f, -s) * 12f;
-        float elbowR = Mathf.Lerp(8f, 24f, move) + Mathf.Max(0f, s) * 12f;
+        // 双臂：与腿反相，手肘朝前弯。冲刺时肘夹紧、摆幅大；疲劳时手臂几乎不摆
+        float shoulderL = sprinting ? -1f : (fatigued ? -7f : -4f);
+        float shoulderR = sprinting ? 1f : (fatigued ? 7f : 4f);
+        armL.localRotation = Quaternion.Euler(s * ampArm, 0f, shoulderL);
+        armR.localRotation = Quaternion.Euler(-s * ampArm, 0f, shoulderR);
+        float elbowNear = sprinting ? 72f : (fatigued ? 10f : 24f);
+        float elbowBoost = sprinting ? 18f : 12f;
+        if (fatigued) elbowBoost = 4f;
+        float elbowL = Mathf.Lerp(8f, elbowNear, move) + Mathf.Max(0f, -s) * elbowBoost;
+        float elbowR = Mathf.Lerp(8f, elbowNear, move) + Mathf.Max(0f, s) * elbowBoost;
         foreL.localRotation = Quaternion.Euler(-elbowL, 0f, 0f);
         foreR.localRotation = Quaternion.Euler(-elbowR, 0f, 0f);
 
-        // 上下起伏 + 待机呼吸
-        float bob = Mathf.Abs(Mathf.Sin(walkPhase)) * Mathf.Lerp(0f, 0.05f, move);
+        // 上下起伏 + 待机呼吸；冲刺弹得高一点，疲劳几乎拖在地上
+        float bobMul = sprinting ? 0.075f : (fatigued ? 0.028f : 0.05f);
+        float bob = Mathf.Abs(Mathf.Sin(walkPhase)) * Mathf.Lerp(0f, bobMul, move);
         float breathe = Mathf.Sin(idleTime * 1.9f) * 0.007f * (1f - move);
-        bodyRoot.localPosition = new Vector3(0f, bob + breathe, 0f);
+        // 冲刺/疲劳都把重心压低一点；操作陷阱时蹲得更深
+        float crouch = (sprinting ? 0.03f : (fatigued ? 0.05f : 0f)) + interactK * 0.11f + snapK * 0.05f;
+        bodyRoot.localPosition = new Vector3(0f, bob + breathe - crouch, 0f);
 
         // 阴影贴着地面走（向下探一下，悬空和埋地都能兜住）
         if (shadowT != null)
@@ -372,16 +393,44 @@ public class SurvivorRig : MonoBehaviour
                 shadowT.position = new Vector3(p.x, 0.012f, p.z);
         }
 
-        // 上身：走快了前倾，疲劳更驼，穿墙微飘
-        float lean = Mathf.Lerp(0f, 4.5f, move) + (sprinting ? 5.5f : 0f) + (fatigued ? 9f : 0f) + (phasing ? 3f : 0f);
-        float sway = s * 2.4f * move;
-        float roll = s * 1.6f * move;
+        // 上身：走快了前倾；冲刺压得更低，疲劳整个弓起来，穿墙微飘
+        float lean = Mathf.Lerp(0f, 4.5f, move)
+                   + (sprinting ? 12f : 0f)
+                   + (fatigued ? 22f : 0f)
+                   + (phasing ? 3f : 0f);
+        float sway = s * (sprinting ? 3.4f : (fatigued ? 1.2f : 2.4f)) * move;
+        float roll = s * (sprinting ? 2.4f : (fatigued ? 0.9f : 1.6f)) * move;
         Quaternion torsoTarget = Quaternion.Euler(lean + Mathf.Sin(idleTime * 1.9f) * 0.7f * (1f - move), sway, roll);
         torsoPivot.localRotation = Quaternion.Slerp(torsoPivot.localRotation, torsoTarget, 1f - Mathf.Exp(-14f * dt));
 
-        // 头保持看向前方
-        Quaternion headTarget = Quaternion.Euler(-lean * 0.55f + Mathf.Sin(idleTime * 2.3f) * 1.2f * (1f - move), -sway * 0.4f, 0f);
+        // 头：正常时保持看向前方；疲劳时头跟着背一起低下去，操作陷阱时盯着手边
+        float headCounter = fatigued ? 0.28f : (interactK > 0.01f ? 0.20f : 0.55f);
+        Quaternion headTarget = Quaternion.Euler(-lean * headCounter + Mathf.Sin(idleTime * 2.3f) * 1.2f * (1f - move), -sway * 0.4f, 0f);
         headPivot.localRotation = Quaternion.Slerp(headPivot.localRotation, headTarget, 1f - Mathf.Exp(-12f * dt));
+
+        // 蹲下操作陷阱：半蹲、上身压向地面、右手伸到机关上，左手扶膝；
+        // 激活瞬间（snapK 脉冲）再补一拍按下去。权重用 interactK，松手自然直起来。
+        if (interactK > 0.001f)
+        {
+            float work = Mathf.Sin(idleTime * 7.5f) * 3.2f * interactK;
+            ApplyLocal(legL, Quaternion.Euler(-28f - snapK * 4f, 0f, -3f), interactK);
+            ApplyLocal(legR, Quaternion.Euler(-22f - snapK * 4f, 0f, 3f), interactK);
+            ApplyLocal(shinL, Quaternion.Euler(56f + snapK * 6f, 0f, 0f), interactK);
+            ApplyLocal(shinR, Quaternion.Euler(48f + snapK * 6f, 0f, 0f), interactK);
+            ApplyLocal(footL, Quaternion.Euler(-28f, 0f, 0f), interactK);
+            ApplyLocal(footR, Quaternion.Euler(-26f, 0f, 0f), interactK);
+            ApplyLocal(armR, Quaternion.Euler(-58f - snapK * 16f, 0f, 6f), interactK);
+            ApplyLocal(foreR, Quaternion.Euler(-30f - snapK * 10f + work, 0f, 0f), interactK);
+            ApplyLocal(armL, Quaternion.Euler(-34f, 0f, -14f), interactK);
+            ApplyLocal(foreL, Quaternion.Euler(-78f, 0f, 0f), interactK);
+            ApplyLocal(torsoPivot, Quaternion.Euler(lean + 34f + snapK * 6f, 0f, 0f), interactK);
+        }
+    }
+
+    static void ApplyLocal(Transform t, Quaternion target, float w)
+    {
+        if (t == null) return;
+        t.localRotation = Quaternion.Slerp(t.localRotation, target, Mathf.Clamp01(w));
     }
 
     // =====================================================================

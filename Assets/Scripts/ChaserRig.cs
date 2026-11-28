@@ -51,6 +51,19 @@ public class ChaserRig : MonoBehaviour
     Material eyeGlowMat;
     MaterialPropertyBlock block;
 
+    // 视野 / 攻击 / 硬直
+    Material eyeMat;
+    bool sightOn;
+    float sightK;
+    float attackTimer;
+    public const float AttackDuration = 1.20f;
+    const float attackDur = AttackDuration;
+    // 刀落到最低点的那一拍；伤害等到这一拍再结算，才对得上动作
+    public const float ImpactPhase = 0.66f;
+    float recoverTimer;
+    float recoverDur;
+    float actionWeight;
+
     Light menaceLight;
     Color lightBaseColor = new Color(1f, 0.20f, 0.07f);
     float lightBaseIntensity = 1.9f;
@@ -329,6 +342,14 @@ public class ChaserRig : MonoBehaviour
         Sphere("EyeR", headPivot, new Vector3(0.222f, 0.105f, 0.215f), new Vector3(0.105f, 0.075f, 0.085f), C_EYE,
             Quaternion.identity, true, false);
 
+        // 两颗眼球共用同一份材质，熄灯时一起压暗
+        Transform eyeT = headPivot.Find("EyeL");
+        if (eyeT != null)
+        {
+            MeshRenderer eyeMr = eyeT.GetComponent<MeshRenderer>();
+            if (eyeMr != null) eyeMat = eyeMr.sharedMaterial;
+        }
+
         // 压低的眉骨，让红眼从眉下透出来
         Box("BrowL", headPivot, new Vector3(-0.13f, 0.175f, 0.235f), new Vector3(0.24f, 0.075f, 0.10f),
             C_FUR, Quaternion.Euler(0f, 0f, -12f), false);
@@ -514,6 +535,8 @@ public class ChaserRig : MonoBehaviour
         float dt = Time.deltaTime;
         if (dt <= 0f) return;
 
+        UpdateSight(dt);
+
         Vector3 delta = transform.position - lastPos;
         delta.y = 0f;
         lastPos = transform.position;
@@ -567,6 +590,9 @@ public class ChaserRig : MonoBehaviour
         float breathe = Mathf.Sin(idleTime * 1.4f) * 0.009f * (1f - move);
         bodyRoot.localPosition = new Vector3(0f, bob + breathe, 0f);
 
+        // 攻击 / 硬直姿态最后覆盖步态
+        UpdateAction(dt);
+
         // 影子贴地
         if (shadowT != null)
         {
@@ -577,6 +603,182 @@ public class ChaserRig : MonoBehaviour
             else
                 shadowT.position = new Vector3(p.x, 0.012f, p.z);
         }
+    }
+
+    // =====================================================================
+    // 视野：只有真的看见逃生者，眼睛才亮
+    // =====================================================================
+    public void SetSight(bool on)
+    {
+        sightOn = on;
+    }
+
+    void UpdateSight(float dt)
+    {
+        sightK = Mathf.MoveTowards(sightK, sightOn ? 1f : 0f, dt * (sightOn ? 9f : 3.5f));
+
+        if (eyeGlowMat != null)
+        {
+            float pulse = 1f + Mathf.Sin(Time.time * 7.5f) * 0.10f * sightK;
+            eyeGlowMat.SetColor("_Color", new Color(1f, 0.09f, 0.05f, 0.85f * sightK * pulse));
+
+            // 自定义加法着色器不乘 _Color.a，光晕得靠缩放一起收掉
+            float glowScale = Mathf.Max(0.0001f, sightK * pulse);
+            if (eyeGlowL != null) eyeGlowL.localScale = new Vector3(0.23f * glowScale, 0.17f * glowScale, 1f);
+            if (eyeGlowR != null) eyeGlowR.localScale = new Vector3(0.23f * glowScale, 0.17f * glowScale, 1f);
+        }
+        if (eyeMat != null)
+        {
+            // 不看时连底色一起压暗，否则红色眼珠会被威胁灯的微光点亮
+            eyeMat.SetColor("_Color", Color.Lerp(new Color(0.10f, 0.015f, 0.015f), C_EYE, sightK));
+            eyeMat.SetColor("_EmissionColor", Color.Lerp(C_EYE * 0.02f, C_EYE * 2.6f, sightK));
+        }
+
+        // 灯只在自己看得见时点；被眩晕染色时交给 SetTint 管
+        if (menaceLight != null && !tintOn)
+        {
+            menaceLight.color = Color.Lerp(new Color(0.70f, 0.22f, 0.09f), lightBaseColor, sightK);
+            menaceLight.intensity = Mathf.Lerp(0.45f, 2.05f, sightK);
+        }
+    }
+
+    // =====================================================================
+    // 攻击 / 硬直擦刀
+    // =====================================================================
+    public float AttackImpactDelay { get { return attackDur * ImpactPhase; } }
+    public bool IsAttacking { get { return attackTimer > 0f; } }
+    public float RemainingSwing { get { return attackTimer; } }
+
+    /// <summary>只起手挥刀，不附带硬直；伤害由 MazeChaser 在刀落下的那一拍结算。</summary>
+    public void PlaySwing()
+    {
+        attackTimer = attackDur;
+        sightOn = false;
+    }
+
+    /// <summary>只开始擦刀硬直，不重播挥砍。</summary>
+    public void PlayRecover(float seconds)
+    {
+        recoverDur = Mathf.Max(0.45f, seconds);
+        recoverTimer = recoverDur;
+    }
+
+    /// <summary>把还没挥完的刀砍短，直接接硬直。</summary>
+    public void CutSwing(float keepSeconds)
+    {
+        if (attackTimer > keepSeconds) attackTimer = Mathf.Max(0f, keepSeconds);
+    }
+
+    public void PlayHit(float stunSeconds)
+    {
+        PlaySwing();
+        PlayRecover(stunSeconds - attackDur);
+        sightOn = false;
+    }
+
+    public void CancelActions()
+    {
+        attackTimer = 0f;
+        recoverTimer = 0f;
+    }
+
+    void UpdateAction(float dt)
+    {
+        if (attackTimer > 0f)
+        {
+            attackTimer -= dt;
+            if (attackTimer < 0f) attackTimer = 0f;
+        }
+        else if (recoverTimer > 0f)
+        {
+            recoverTimer -= dt;
+            if (recoverTimer < 0f) recoverTimer = 0f;
+        }
+
+        bool acting = attackTimer > 0f || recoverTimer > 0f;
+        actionWeight = Mathf.MoveTowards(actionWeight, acting ? 1f : 0f, dt * (acting ? 26f : 5f));
+        if (actionWeight <= 0.001f) return;
+
+        float w = actionWeight;
+
+        if (attackTimer > 0f)
+        {
+            // 1.2 秒：举刀过顶 → 顶点停一拍 → 全力劈下 → 落点定住 → 收势
+            float a = 1f - attackTimer / attackDur;
+            float armX, foreX, wpnX, leanX;
+
+            if (a < 0.36f)
+            {
+                float u = Mathf.SmoothStep(0f, 1f, a / 0.36f);
+                armX = Mathf.Lerp(-12f, -162f, u);
+                foreX = Mathf.Lerp(-22f, -72f, u);
+                wpnX = Mathf.Lerp(0f, 52f, u);
+                leanX = Mathf.Lerp(9f, -18f, u);
+            }
+            else if (a < 0.46f)
+            {
+                // 顶点定住，让玩家看清刀已经高高举起
+                float u = Mathf.SmoothStep(0f, 1f, (a - 0.36f) / 0.10f);
+                armX = Mathf.Lerp(-162f, -170f, u);
+                foreX = Mathf.Lerp(-72f, -78f, u);
+                wpnX = Mathf.Lerp(52f, 46f, u);
+                leanX = Mathf.Lerp(-18f, -21f, u);
+            }
+            else if (a < 0.66f)
+            {
+                float u = Mathf.SmoothStep(0f, 1f, (a - 0.46f) / 0.20f);
+                armX = Mathf.Lerp(-170f, 6f, u);
+                foreX = Mathf.Lerp(-78f, -2f, u);
+                wpnX = Mathf.Lerp(46f, -92f, u);
+                leanX = Mathf.Lerp(-21f, 38f, u);
+            }
+            else if (a < 0.78f)
+            {
+                // 落点定住：刀砸到最低处，停一瞬再收
+                float u = Mathf.SmoothStep(0f, 1f, (a - 0.66f) / 0.12f);
+                armX = Mathf.Lerp(6f, 10f, u);
+                foreX = Mathf.Lerp(-2f, -6f, u);
+                wpnX = Mathf.Lerp(-92f, -88f, u);
+                leanX = Mathf.Lerp(38f, 36f, u);
+            }
+            else
+            {
+                float u = Mathf.SmoothStep(0f, 1f, (a - 0.78f) / 0.22f);
+                armX = Mathf.Lerp(10f, -12f, u);
+                foreX = Mathf.Lerp(-6f, -22f, u);
+                wpnX = Mathf.Lerp(-88f, 0f, u);
+                leanX = Mathf.Lerp(36f, 9f, u);
+            }
+
+            armR.localRotation = Quaternion.Slerp(armR.localRotation, Quaternion.Euler(armX, 0f, 14f), w);
+            foreR.localRotation = Quaternion.Slerp(foreR.localRotation, Quaternion.Euler(foreX, 0f, 0f), w);
+            weaponPivot.localRotation = Quaternion.Slerp(weaponPivot.localRotation, weaponBaseRot * Quaternion.Euler(wpnX, 0f, 0f), w);
+            torsoPivot.localRotation = Quaternion.Slerp(torsoPivot.localRotation, Quaternion.Euler(leanX, 0f, 0f), w);
+            headPivot.localRotation = Quaternion.Slerp(headPivot.localRotation, Quaternion.Euler(leanX * 0.25f - 6f, 0f, 0f), w);
+            armL.localRotation = Quaternion.Slerp(armL.localRotation, Quaternion.Euler(-30f - wpnX * 0.25f, 0f, -18f), w);
+            foreL.localRotation = Quaternion.Slerp(foreL.localRotation, Quaternion.Euler(-26f, 0f, 0f), w);
+            // 挥砍时人还在向前走：腿继续迈步，只让上身做劈砍，免得看起来像滑行
+            float strikeStride = Mathf.Sin(walkPhase) * 20f;
+            legL.localRotation = Quaternion.Slerp(legL.localRotation, Quaternion.Euler(-28f + strikeStride, 0f, -6f), w);
+            legR.localRotation = Quaternion.Slerp(legR.localRotation, Quaternion.Euler(22f - strikeStride, 0f, 6f), w);
+            return;
+        }
+
+        // 硬直：把刀横到胸前，左手在刀面上来回来回擦，头低下去看刀
+        float r = recoverDur > 0f ? 1f - recoverTimer / recoverDur : 1f;
+        float wipe = Mathf.Sin(r * Mathf.PI * 3f) * w;
+        float hold = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, 0.10f, r))
+                   * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.84f, 1f, r)));
+
+        armR.localRotation = Quaternion.Slerp(armR.localRotation, Quaternion.Euler(-50f, 0f, 32f), hold);
+        foreR.localRotation = Quaternion.Slerp(foreR.localRotation, Quaternion.Euler(-98f, 0f, 0f), hold);
+        weaponPivot.localRotation = Quaternion.Slerp(weaponPivot.localRotation, weaponBaseRot * Quaternion.Euler(6f, 0f, -62f), hold);
+        armL.localRotation = Quaternion.Slerp(armL.localRotation, Quaternion.Euler(-58f, 0f, -6f), hold);
+        foreL.localRotation = Quaternion.Slerp(foreL.localRotation, Quaternion.Euler(-74f + wipe * 32f, 0f, wipe * 14f), hold);
+        torsoPivot.localRotation = Quaternion.Slerp(torsoPivot.localRotation, Quaternion.Euler(19f + Mathf.Sin(r * Mathf.PI * 2f) * 1.5f, 0f, 0f), hold);
+        headPivot.localRotation = Quaternion.Slerp(headPivot.localRotation, Quaternion.Euler(16f, Mathf.Sin(r * Mathf.PI * 2f) * 3f, 0f), hold);
+        legL.localRotation = Quaternion.Slerp(legL.localRotation, Quaternion.Euler(-6f, 0f, -8f), hold);
+        legR.localRotation = Quaternion.Slerp(legR.localRotation, Quaternion.Euler(6f, 0f, 8f), hold);
     }
 
     // =====================================================================

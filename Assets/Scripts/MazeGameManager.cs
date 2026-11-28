@@ -1202,6 +1202,7 @@ Vector3 PickSpawnCell()
                 if (trapHoldTimer >= trapArmHoldSeconds)
                 {
                     trapNear.Arm();
+                    if (player != null) player.TrapArmSnap();
                     trapHoldTimer = 0f;
                     ShowSkillToast("陷阱已激活 · 追猎者踩中会定身 " + trapRootSeconds.ToString("0.#") + " 秒", 1.6f);
                     Debug.Log("[Trap] armed " + trapNear.name);
@@ -1222,6 +1223,9 @@ Vector3 PickSpawnCell()
             if (Input.GetKeyDown(KeyCode.F))
                 Debug.Log("[Trap] F down but canArm=false near=" + (trapNear == null ? "null" : trapNear.State.ToString()) + " portalInRange=" + portalInRange);
         }
+
+        // 按住 F 蹲下去操作机关；一激活就起身，靠 TrapArmSnap 补拍一下按下去。
+        if (player != null) player.SetTrapInteracting(canArm && holdF);
 
         CheckTrapTriggers();
     }
@@ -1318,14 +1322,29 @@ Vector3 PickSpawnCell()
         for (int i = 0; i < chasers.Count; i++)
         {
             MazeChaser c = chasers[i];
-            if (c == null || c.IsStunned) continue;
+            if (c == null || c.IsStunned || c.IsAttacking) continue;
             Vector3 cp = c.transform.position;
             float dx = cp.x - pp.x;
             float dz = cp.z - pp.z;
             if (dx * dx + dz * dz > chaserHitRadius * chaserHitRadius) continue;
-            HurtPlayer(c);
+            // 先起手挥刀，伤害等刀落下的那一拍再结算
+            c.BeginStrike();
             return;
         }
+    }
+
+    /// <summary>刀落到最低点：逃生者还在命中范围里才算真的砍到。</summary>
+    public void OnChaserStrike(MazeChaser chaser)
+    {
+        if (!IsPlaying || chaser == null || player == null) return;
+        if (invulnTimer > 0f || skillInvulnTimer > 0f) return;
+        if (player.IsPhasing) return;
+
+        Vector3 d = player.transform.position - chaser.transform.position;
+        d.y = 0f;
+        float reach = chaserHitRadius + 0.35f;
+        if (d.sqrMagnitude > reach * reach) return;   // 起手期间跑掉了就落空
+        HurtPlayer(chaser);
     }
 
     void HurtPlayer(MazeChaser chaser)
@@ -1667,7 +1686,11 @@ Vector3 PickSpawnCell()
         }
 
 
-        if (!IsPlaying) return;
+        if (!IsPlaying)
+        {
+            if (player != null) player.SetTrapInteracting(false);
+            return;
+        }
 
         if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1)) TryUseSkill(1);
         if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)) TryUseSkill(2);

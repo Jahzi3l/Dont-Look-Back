@@ -43,6 +43,14 @@ public class MazePlayerController : MonoBehaviour
     public bool IsPhasing { get; private set; }
     public float PhaseLeft { get { return Mathf.Max(0f, phaseTimer); } }
 
+    // ---------- 陷阱交互 ----------
+    /// <summary>正在长按激活陷阱（视觉层用来切俯身操作姿态）。</summary>
+    public bool IsTrapInteracting { get; private set; }
+    /// <summary>俯身程度：0 = 站直，1 = 完全蹲下去操作。由 Manager 每帧给目标值，这里平滑。</summary>
+    public float TrapInteractK { get; private set; }
+    /// <summary>陷阱激活瞬间的短脉冲（0→1→0），用来做按地/扳机关那一下。</summary>
+    public float TrapSnap01 { get { return trapSnap01; } }
+
     private CharacterController controller;
     private float verticalSpeed;
     private float regenTimer;
@@ -51,6 +59,10 @@ public class MazePlayerController : MonoBehaviour
     private float staminaLockTimer;
     private float phaseTimer;
     private float phaseMoveSpeed = 8f;
+    private float trapInteractTarget;
+    private float trapSnapTimer;
+    private float trapSnap01;
+    private const float trapSnapDuration = 0.42f;
     private Vector3 startPosition;
     private Quaternion startRotation;
 
@@ -106,6 +118,21 @@ public class MazePlayerController : MonoBehaviour
         if (cursorLocked) ReadMouseLook();
         FaceLookDirection();
 
+        // 陷阱交互姿态：俯身是慢的，直起来快一点；激活瞬间补一个短脉冲
+        TrapInteractK = Mathf.MoveTowards(TrapInteractK, trapInteractTarget,
+            Time.deltaTime * (trapInteractTarget > TrapInteractK ? 3.0f : 5.0f));
+        IsTrapInteracting = TrapInteractK > 0.02f;
+        if (trapSnapTimer > 0f)
+        {
+            trapSnapTimer -= Time.deltaTime;
+            float snapT = 1f - Mathf.Clamp01(trapSnapTimer / trapSnapDuration);
+            trapSnap01 = Mathf.Sin(snapT * Mathf.PI);
+        }
+        else
+        {
+            trapSnap01 = 0f;
+        }
+
         float h = 0f;
         float v = 0f;
         if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) h -= 1f;
@@ -120,6 +147,8 @@ public class MazePlayerController : MonoBehaviour
 
         bool moving = move.sqrMagnitude > 0.001f;
         bool wantSprint = moving && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
+        // 蹲在陷阱边操作时不再冲刺，避免滑步冲刺的怪姿态
+        if (IsTrapInteracting) wantSprint = false;
 
         // ---------- 穿墙模式：不走 CharacterController，直接平移，y 轴锁死 ----------
         if (IsPhasing)
@@ -169,6 +198,8 @@ public class MazePlayerController : MonoBehaviour
         }
 
         float speed = IsSprinting ? sprintSpeed : (IsFatigued ? fatigueSpeed : moveSpeed);
+        // 蹲着操作陷阱时挪不快：要像在拧机关，而不是蹲着滑步
+        speed *= Mathf.Lerp(1f, 0.32f, TrapInteractK);
 
         if (controller.isGrounded && verticalSpeed < 0f) verticalSpeed = -2f;
         verticalSpeed += gravity * Time.deltaTime;
@@ -313,6 +344,18 @@ public class MazePlayerController : MonoBehaviour
         shakeAmp = Mathf.Max(shakeAmp, amplitude);
     }
 
+    /// <summary>Manager 长按激活陷阱期间每帧给目标：true = 俯身操作。</summary>
+    public void SetTrapInteracting(bool on)
+    {
+        trapInteractTarget = on ? 1f : 0f;
+    }
+
+    /// <summary>陷阱激活瞬间：按地 / 扳机关那一下。</summary>
+    public void TrapArmSnap()
+    {
+        trapSnapTimer = trapSnapDuration;
+    }
+
     public void ResetToStart()
     {
         controller.enabled = false;
@@ -327,6 +370,11 @@ public class MazePlayerController : MonoBehaviour
         staminaLockTimer = 0f;
         IsPhasing = false;
         phaseTimer = 0f;
+        trapInteractTarget = 0f;
+        TrapInteractK = 0f;
+        IsTrapInteracting = false;
+        trapSnapTimer = 0f;
+        trapSnap01 = 0f;
 
         lookYaw = startRotation.eulerAngles.y;
         lookPitch = defaultPitch;

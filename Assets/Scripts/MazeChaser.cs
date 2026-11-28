@@ -53,6 +53,11 @@ public class MazeChaser : MonoBehaviour
     float lungeTimer;
     float lungeDur;
 
+    // ---------- 攻击起手 ----------
+    bool strikePending;
+    float strikeTimer;
+    public bool IsAttacking { get { return strikePending || (rig != null && rig.IsAttacking); } }
+
     // =====================================================================
     // 网格工具
     // =====================================================================
@@ -265,6 +270,23 @@ public class MazeChaser : MonoBehaviour
 
         float dt = Time.deltaTime;
 
+        // 视野差分：只有真的看见逃生者时，眼睛才冒红光
+        bool sees = !IsStunned && !IsSnared && CanSeeTarget();
+        if (rig != null) rig.SetSight(sees);
+
+        // 攻击起手：不站定，继续向前压；降速 + 转向变钝，给逃生者横向闪避的空间
+        if (strikePending)
+        {
+            strikeTimer -= dt;
+            bool landed = strikeTimer <= 0f;
+            if (landed) strikePending = false;
+
+            FollowPath(dt, 0.85f, 90f);
+
+            if (landed && game != null) game.OnChaserStrike(this);
+            return;
+        }
+
         // 扑击动画播完再恢复寻路
         if (lungeTimer > 0f)
         {
@@ -319,7 +341,15 @@ public class MazeChaser : MonoBehaviour
             return;
         }
 
-        // ---- 瀵昏矾 ----
+        FollowPath(dt, 1f, turnSpeed);
+    }
+
+
+    /// <summary>
+    /// 沿流场朝玩家移动。speedScale 用来在挥砍时降速，turnLimit 是每秒最大转向角度。
+    /// </summary>
+    void FollowPath(float dt, float speedScale, float turnLimit)
+    {
         int cx, cy;
         bool inOpen = WorldToCell(transform.position, out cx, out cy);
 
@@ -358,37 +388,70 @@ public class MazeChaser : MonoBehaviour
         if (dir.sqrMagnitude > 0.0001f)
         {
             dir.Normalize();
-            Vector3 next = transform.position + dir * moveSpeed * dt;
+            Vector3 next = transform.position + dir * (moveSpeed * speedScale) * dt;
             next.y = baseY + Mathf.Sin(Time.time * 6f + bobPhase) * 0.04f;
             transform.position = next;
 
             Quaternion look = Quaternion.LookRotation(dir, Vector3.up);
-            transform.rotation = Quaternion.RotateTowards(transform.rotation, look, turnSpeed * dt);
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, look, turnLimit * dt);
         }
 
-        // 环缓慢旋转，增加存在感
         if (ringT != null) ringT.Rotate(0f, 40f * dt, 0f, Space.Self);
+    }
+
+    /// <summary>起手：先挥刀，刀真正落下的那一拍才结算伤害。</summary>
+    public bool BeginStrike()
+    {
+        if (rig == null || strikePending || IsStunned || IsSnared) return false;
+        if (rig.IsAttacking) return false;
+        strikePending = true;
+        strikeTimer = rig.AttackImpactDelay;
+        rig.PlaySwing();
+        return true;
     }
 
     /// <summary>踩中陷阱：原地锁住，期间不寻路、不扑击。</summary>
     public void Snare(float seconds)
     {
         if (seconds <= 0f) return;
+        strikePending = false;
+        strikeTimer = 0f;
         snareTimer = seconds;
         snareTotal = Mathf.Max(0.01f, seconds);
         snareAnchor = transform.position;
         if (snareT != null) snareT.gameObject.SetActive(true);
-        if (rig != null) rig.SetTint(new Color(1f, 0.42f, 0.10f), 0.9f);
+        if (rig != null)
+        {
+            rig.SetTint(new Color(1f, 0.42f, 0.10f), 0.9f);
+            rig.CancelActions();
+        }
         if (vision != null) vision.SetDim(true);
     }
 
     /// <summary>命中玩家后调用：原地停顿 + 抖动 + 扑击动画。</summary>
     public void Stun(float seconds, Vector3 hitDir)
     {
-        StunTimer = seconds;
-        if (rig != null) rig.SetTint(new Color(0.55f, 0.07f, 0.10f), 1f);
+        strikePending = false;
+        strikeTimer = 0f;
+        float tail = 0f;
+        if (rig != null)
+        {
+            rig.SetTint(new Color(0.55f, 0.07f, 0.10f), 1f);
+            if (rig.IsAttacking)
+            {
+                // 刀已经挥出去了：只补完最后一点收刀，别把整段挥砍重播一遍
+                tail = Mathf.Min(rig.RemainingSwing, 0.18f);
+                rig.CutSwing(tail);
+                rig.PlayRecover(seconds);
+            }
+            else
+            {
+                rig.PlayHit(seconds);
+            }
+        }
         if (vision != null) vision.SetDim(true);
-        stunTotal = Mathf.Max(0.01f, seconds);
+        StunTimer = seconds + tail;
+        stunTotal = Mathf.Max(0.01f, StunTimer);
         stunAnchor = transform.position;
         Vector3 d = new Vector3(hitDir.x, 0f, hitDir.z);
         if (d.sqrMagnitude < 0.0001f) d = transform.forward;
@@ -400,16 +463,47 @@ public class MazeChaser : MonoBehaviour
         lungeTimer = lungeDur;
     }
 
+    /// <summary>视野判定：距离、正面夹角、再加一条射线确认中间没墙。</summary>
+    bool CanSeeTarget()
+    {
+        if (target == null || vision == null) return false;
+
+        Vector3 eye = transform.position + Vector3.up * 1.25f;
+        Vector3 chest = target.position + Vector3.up * 1.0f;
+        Vector3 to = chest - eye;
+        float dist = to.magnitude;
+        if (dist < 0.01f || dist > vision.range) return false;
+
+        Vector3 flat = new Vector3(to.x, 0f, to.z);
+        if (flat.sqrMagnitude > 0.0001f && Vector3.Angle(transform.forward, flat) > vision.halfAngle + 2f)
+            return false;
+
+        RaycastHit hit;
+        if (Physics.Raycast(eye, to / dist, out hit, dist - 0.25f, ~0, QueryTriggerInteraction.Ignore))
+        {
+            Transform h = hit.collider.transform;
+            // 忽略目标与自己的模型部件，免得射线撞到自身身体 -> 永远看不见
+            if (h != target && !h.IsChildOf(target) && !h.IsChildOf(transform)) return false;
+        }
+        return true;
+    }
+
     /// <summary>每局开始时放到新位置，清掉暂停/动画状态。</summary>
     public void ResetTo(Vector3 pos)
     {
         StunTimer = 0f;
         lungeTimer = 0f;
         snareTimer = 0f;
+        strikePending = false;
+        strikeTimer = 0f;
         if (snareT != null) snareT.gameObject.SetActive(false);
         transform.position = new Vector3(pos.x, 0.9f, pos.z);
         transform.rotation = Quaternion.identity;
-        if (rig != null) rig.ClearTint();
+        if (rig != null)
+        {
+            rig.ClearTint();
+            rig.CancelActions();
+        }
         if (vision != null) vision.SetDim(false);
     }
 }
