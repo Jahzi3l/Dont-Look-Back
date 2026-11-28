@@ -46,6 +46,22 @@ public float spawnMaxFrac = 0.85f;
     public int portalCount = 3;
     public float portalMinSpacing = 15f;
 
+    [Header("陷阱")]
+    [Tooltip("每局生成的陷阱数量")]
+    public int trapCount = 5;
+    [Tooltip("长按 F 激活所需的秒数")]
+    public float trapArmHoldSeconds = 1.2f;
+    [Tooltip("追猎者踩中后定身的秒数")]
+    public float trapRootSeconds = 3f;
+    [Tooltip("陷阱失效后恢复为未激活所需的秒数")]
+    public float trapRecoverSeconds = 18f;
+    [Tooltip("追猎者进入这个半径即触发")]
+    public float trapTriggerRadius = 1.05f;
+    [Tooltip("玩家可以交互的半径")]
+    public float trapInteractRadius = 2.2f;
+    [Tooltip("陷阱之间的最小间距")]
+    public float trapMinSpacing = 6f;
+
     [Header("逃生者技能")]
     [Tooltip("吃满几枚金币填满能量槽")]
     public int abilityCharges = 3;
@@ -105,6 +121,12 @@ public float spawnMaxFrac = 0.85f;
     float portalFlash;
     float portalFxTimer;
     bool portalInRange;
+
+    Transform trapRoot;
+    readonly List<MazeTrap> traps = new List<MazeTrap>();
+    MazeTrap trapNear;
+    float trapHoldTimer;
+    float trapTriggerFlash;
 
     private GUIStyle skillStyle;
     float abilityCharge01;
@@ -180,6 +202,7 @@ void StartNewGame()
 
         RebuildCoins();
         EnsurePortals();
+        BuildTraps();
         portalCooldownTimer = 0.6f;
         portalFlash = 0f;
         portalFxTimer = 0f;
@@ -791,6 +814,180 @@ Vector3 PickSpawnCell()
         return pool[Random.Range(0, pool.Count)];
     }
 
+    // ===================== 陷阱 =====================
+    // 每局重新铺一遍：随机开格、避开出口/出生点/传送门，间距不够时逐级放宽。
+    static void ShuffleIds(List<int> ids)
+    {
+        for (int i = ids.Count - 1; i > 0; i--)
+        {
+            int j = Random.Range(0, i + 1);
+            int tmp = ids[i];
+            ids[i] = ids[j];
+            ids[j] = tmp;
+        }
+    }
+
+    void BuildTraps()
+    {
+        if (trapRoot != null) Destroy(trapRoot.gameObject);
+        trapRoot = null;
+        traps.Clear();
+        trapNear = null;
+        trapHoldTimer = 0f;
+        trapTriggerFlash = 0f;
+
+        GameObject root = new GameObject("Traps");
+        root.transform.SetParent(transform, false);
+        trapRoot = root.transform;
+
+        bool[,] open = MazeChaser.OpenGrid;
+        Vector3 spawnPos = player != null ? player.transform.position : startPos;
+        // 陷阱优先铺在“走廊格”（恰好两个开口）：追猎者被墙夹着走，踩中的概率最高。
+        List<int> pool = new List<int>();
+        List<int> spill = new List<int>();
+        for (int x = 1; x < gridW - 1; x++)
+        {
+            for (int y = 1; y < gridH - 1; y++)
+            {
+                if (!open[x, y]) continue;
+                Vector3 c = CellCenter(x, y);
+                if (Vector3.Distance(c, exitPos) < 7f) continue;
+                if (Vector3.Distance(c, spawnPos) < 6f) continue;
+
+                bool nearPortal = false;
+                for (int p = 0; p < portalPositions.Count; p++)
+                {
+                    if (Vector3.Distance(c, portalPositions[p]) < 5f) { nearPortal = true; break; }
+                }
+                if (nearPortal) continue;
+
+                int openNb = (open[x - 1, y] ? 1 : 0) + (open[x + 1, y] ? 1 : 0)
+                           + (open[x, y - 1] ? 1 : 0) + (open[x, y + 1] ? 1 : 0);
+                if (openNb == 2) pool.Add(x * gridH + y);
+                else spill.Add(x * gridH + y);
+            }
+        }
+
+        ShuffleIds(pool);
+        ShuffleIds(spill);
+        pool.AddRange(spill);
+
+        int want = Mathf.Max(1, trapCount);
+        float[] relax = new float[] { 1f, 0.75f, 0.55f, 0.35f };
+        for (int pass = 0; pass < relax.Length && traps.Count < want; pass++)
+        {
+            float minSep = trapMinSpacing * relax[pass];
+            for (int i = 0; i < pool.Count && traps.Count < want; i++)
+            {
+                int id = pool[i];
+                Vector3 c = CellCenter(id / gridH, id % gridH);
+
+                bool ok = true;
+                for (int k = 0; k < traps.Count; k++)
+                {
+                    if (traps[k] == null) continue;
+                    if (Vector3.Distance(traps[k].Pos, c) < minSep) { ok = false; break; }
+                }
+                if (!ok) continue;
+
+                traps.Add(MazeTrap.Create(root.transform, c, traps.Count));
+            }
+        }
+    }
+
+    void UpdateTraps()
+    {
+        float dt = Time.deltaTime;
+        for (int i = 0; i < traps.Count; i++)
+        {
+            if (traps[i] != null) traps[i].Tick(dt);
+        }
+
+        trapNear = null;
+        if (player == null) return;
+
+        // 找脚边最近的一座陷阱
+        Vector3 pp = player.transform.position;
+        float best = trapInteractRadius * trapInteractRadius;
+        for (int i = 0; i < traps.Count; i++)
+        {
+            MazeTrap t = traps[i];
+            if (t == null) continue;
+            float dx = t.Pos.x - pp.x;
+            float dz = t.Pos.z - pp.z;
+            float d2 = dx * dx + dz * dz;
+            if (d2 <= best)
+            {
+                best = d2;
+                trapNear = t;
+            }
+        }
+
+        // 长按 F 激活（站在传送门上时让传送门优先）
+        bool canArm = trapNear != null && trapNear.State == MazeTrap.TrapState.Inactive && !portalInRange;
+        bool holdF = Input.GetKey(KeyCode.F) || Input.GetKey(KeyCode.E);
+        if (canArm)
+        {
+            if (holdF)
+            {
+                trapHoldTimer = Mathf.Min(trapArmHoldSeconds, trapHoldTimer + Time.unscaledDeltaTime);
+                if (trapHoldTimer >= trapArmHoldSeconds)
+                {
+                    trapNear.Arm();
+                    trapHoldTimer = 0f;
+                    ShowSkillToast("陷阱已激活 · 追猎者踩中会定身 " + trapRootSeconds.ToString("0.#") + " 秒", 1.6f);
+                    Debug.Log("[Trap] armed " + trapNear.name);
+                }
+            }
+            else
+            {
+                // 松手后快速回退，但不清零；焦点抖动一下不至于把进度吞掉
+                trapHoldTimer = Mathf.Max(0f, trapHoldTimer - Time.unscaledDeltaTime * 4f);
+            }
+
+            if (Input.GetKeyDown(KeyCode.F) || Input.GetKeyDown(KeyCode.E))
+                Debug.Log("[Trap] key down near=" + trapNear.name + " dist=" + Mathf.Sqrt(best).ToString("0.00"));
+        }
+        else
+        {
+            trapHoldTimer = 0f;
+            if (Input.GetKeyDown(KeyCode.F))
+                Debug.Log("[Trap] F down but canArm=false near=" + (trapNear == null ? "null" : trapNear.State.ToString()) + " portalInRange=" + portalInRange);
+        }
+
+        CheckTrapTriggers();
+    }
+
+    // 已激活的陷阱每座只锁一只追猎者、只触发一次，触发后进入复位倒计时。
+    void CheckTrapTriggers()
+    {
+        if (chasers.Count == 0) return;
+        float triggerR2 = trapTriggerRadius * trapTriggerRadius;
+
+        for (int i = 0; i < traps.Count; i++)
+        {
+            MazeTrap t = traps[i];
+            if (t == null || t.State != MazeTrap.TrapState.Armed) continue;
+
+            for (int c = 0; c < chasers.Count; c++)
+            {
+                MazeChaser ch = chasers[c];
+                if (ch == null) continue;
+                // 已经被电晕、或正被别的陷阱锁住的追猎者不触发新陷阱，避免白白浪费一座。
+                if (ch.IsStunned || ch.IsSnared) continue;
+
+                float dx = ch.transform.position.x - t.Pos.x;
+                float dz = ch.transform.position.z - t.Pos.z;
+                if (dx * dx + dz * dz > triggerR2) continue;
+
+                t.Trigger(trapRecoverSeconds);
+                ch.Snare(trapRootSeconds);
+                trapTriggerFlash = 0.55f;
+                ShowSkillToast("陷阱触发 · 追猎者被锁住 " + trapRootSeconds.ToString("0.#") + " 秒", 1.8f);
+                break;
+            }
+        }
+    }
     void SpawnChasers()
     {
         chasers.Clear();
@@ -1179,6 +1376,7 @@ Vector3 PickSpawnCell()
         if (heartShake > 0f) heartShake -= Time.deltaTime;
         if (hurtFloat > 0f) hurtFloat -= Time.deltaTime;
         if (invulnTimer > 0f) invulnTimer -= Time.deltaTime;
+        if (trapTriggerFlash > 0f) trapTriggerFlash -= Time.deltaTime;
         UpdatePhaseState();
         UpdatePlayerTint();
 
@@ -1201,6 +1399,7 @@ Vector3 PickSpawnCell()
         AnimatePortals();
         if (player == null || !player.IsPhasing) CheckPortals();
         else portalInRange = false;
+        UpdateTraps();
 
         if (player != null && player.transform.position.y < -3f)
         {
@@ -1758,6 +1957,54 @@ Vector3 PickSpawnCell()
             HudText(keyRect, "F", hudKeyCapStyle, Color.white);
             HudTextEx(new Rect(keyRect.xMax + gap, ty, rw, keyD), promptRight, hudPromptStyle, new Color(1f, 0.97f, 1f), true);
         }
+
+        // —— 陷阱交互提示 / 状态 ——
+        if (IsPlaying && trapNear != null && !portalInRange)
+        {
+            float pulse = 0.85f + 0.15f * Mathf.Sin(Time.time * 6.2f);
+
+            if (trapNear.State == MazeTrap.TrapState.Inactive)
+            {
+                string promptLeft = "按住";
+                string promptRight = "激活陷阱";
+                float keyD = 38f * s;
+                float gap = 12f * s;
+                float lw = hudPromptStyle.CalcSize(new GUIContent(promptLeft)).x;
+                float rw = hudPromptStyle.CalcSize(new GUIContent(promptRight)).x;
+                float totalW = lw + gap + keyD + gap + rw;
+                float plateW = totalW + 36f * s;
+                float plateH = keyD + 34f * s;
+                float plateX = (sw - totalW) * 0.5f - 18f * s;
+                float plateY = bh * 0.63f;
+
+                HudBox(new Rect(plateX, plateY, plateW, plateH), 13f * s,
+                    new Color(0.12f, 0.06f, 0.02f, 0.64f), new Color(1f, 0.58f, 0.16f, 0.6f * pulse), Mathf.Max(1f, 1.3f * s), true);
+
+                float tx = (sw - totalW) * 0.5f;
+                float ty = plateY + 9f * s;
+                HudTextEx(new Rect(tx, ty, lw, keyD), promptLeft, hudPromptStyle, new Color(1f, 0.97f, 1f), true);
+
+                Rect keyRect = new Rect(tx + lw + gap, ty, keyD, keyD);
+                HudBox(keyRect, 8f * s, new Color(0.74f, 0.36f, 0.06f, 0.94f), new Color(1f, 0.86f, 0.55f, 0.95f * pulse), Mathf.Max(1f, 1.6f * s), false);
+                HudText(keyRect, "F", hudKeyCapStyle, Color.white);
+                HudTextEx(new Rect(keyRect.xMax + gap, ty, rw, keyD), promptRight, hudPromptStyle, new Color(1f, 0.97f, 1f), true);
+
+                float holdK = Mathf.Clamp01(trapHoldTimer / Mathf.Max(0.01f, trapArmHoldSeconds));
+                HudBar(new Rect(tx, plateY + plateH - 11f * s, totalW, 4f * s), holdK, new Color(1f, 0.58f, 0.14f, 1f));
+            }
+            else if (trapNear.State == MazeTrap.TrapState.Armed)
+            {
+                HudTextEx(new Rect(0f, bh * 0.63f, sw, 30f * s),
+                    "陷阱已激活 · 追猎者踩中会定身 " + trapRootSeconds.ToString("0.#") + " 秒",
+                    hudCenterStyle, new Color(1f, 0.68f, 0.28f), true);
+            }
+            else
+            {
+                HudTextEx(new Rect(0f, bh * 0.63f, sw, 30f * s),
+                    "陷阱复位中 " + trapNear.RecoverLeft.ToString("0.0") + " 秒",
+                    hudCenterStyle, new Color(0.88f, 0.5f, 0.42f), true);
+            }
+        }
     }
 
     void OnGUI()
@@ -1777,6 +2024,13 @@ Vector3 PickSpawnCell()
         if (hitFlash > 0f)
         {
             GUI.color = new Color(1f, 0.07f, 0.05f, Mathf.Clamp01(hitFlash / 0.55f) * 0.34f);
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), white);
+            GUI.color = Color.white;
+        }
+
+        if (trapTriggerFlash > 0f)
+        {
+            GUI.color = new Color(1f, 0.52f, 0.12f, Mathf.Clamp01(trapTriggerFlash / 0.55f) * 0.20f);
             GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), white);
             GUI.color = Color.white;
         }

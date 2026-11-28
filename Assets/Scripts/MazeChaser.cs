@@ -20,6 +20,15 @@ public class MazeChaser : MonoBehaviour
     float stunTotal;
     public bool IsStunned { get { return StunTimer > 0f; } }
 
+    // trap snare state
+    float snareTimer;
+    float snareTotal;
+    Vector3 snareAnchor;
+    Transform snareT;
+    Material snareMat;
+    public float SnareLeft { get { return snareTimer; } }
+    public bool IsSnared { get { return snareTimer > 0f; } }
+
     // ---------- 共享 BFS 场（两只追猎者目标都是同一个玩家，共用一张表） ----------
     public static int GridW = 33;
     public static int GridH = 33;
@@ -236,6 +245,29 @@ public class MazeChaser : MonoBehaviour
             lr.SetPosition(i, new Vector3(Mathf.Cos(a) * 0.85f, 0f, Mathf.Sin(a) * 0.85f));
         }
 
+        // 陷阱枷锁环：平时隐藏，被陷阱锁住时出现（锯齿环，和追猎者脚下的红环区分）
+        GameObject snareGo = new GameObject("SnareRing");
+        snareGo.transform.SetParent(transform, false);
+        snareGo.transform.localPosition = new Vector3(0f, -0.58f, 0f);
+        snareT = snareGo.transform;
+        LineRenderer sr = snareGo.AddComponent<LineRenderer>();
+        sr.useWorldSpace = false;
+        sr.loop = true;
+        sr.positionCount = 36;
+        sr.widthMultiplier = 0.09f;
+        snareMat = new Material(UnlitShader());
+        snareMat.color = new Color(1f, 0.55f, 0.12f, 0.95f);
+        sr.material = snareMat;
+        sr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        sr.receiveShadows = false;
+        for (int i = 0; i < 36; i++)
+        {
+            float a = i * Mathf.PI * 2f / 36f;
+            float r = (i % 2 == 0) ? 0.98f : 0.74f;
+            sr.SetPosition(i, new Vector3(Mathf.Cos(a) * r, 0f, Mathf.Sin(a) * r));
+        }
+        snareGo.SetActive(false);
+
         // 锥形视野（纯视觉；追猎者实际仍靠流场寻路，不依赖这个锥）
         vision = VisionCone.Attach(gameObject, 30f, 11f, new Color(1f, 0.45f, 0.16f), 1.15f);
     }
@@ -290,7 +322,31 @@ public class MazeChaser : MonoBehaviour
             return;
         }
 
-        // ---- 寻路 ----
+        // 踩中陷阱：锁在原地抖动，枷锁环收紧
+        if (snareTimer > 0f)
+        {
+            snareTimer -= dt;
+            float amp = Mathf.Clamp01(snareTimer / Mathf.Max(0.01f, snareTotal)) * 0.05f;
+            transform.position = snareAnchor + new Vector3(
+                Mathf.Sin(Time.time * 52f) * amp, 0f, Mathf.Cos(Time.time * 47f) * amp);
+            if (snareT != null)
+            {
+                snareT.Rotate(0f, 200f * dt, 0f, Space.Self);
+                float k = Mathf.Clamp01(snareTimer / Mathf.Max(0.01f, snareTotal));
+                snareT.localScale = Vector3.one * (0.88f + 0.12f * k);
+            }
+            if (bodyMat != null) bodyMat.color = new Color(0.72f, 0.30f, 0.06f);
+            if (snareTimer <= 0f)
+            {
+                transform.position = snareAnchor;
+                if (snareT != null) snareT.gameObject.SetActive(false);
+                if (bodyMat != null) bodyMat.color = new Color(0.78f, 0.10f, 0.14f);
+                if (vision != null) vision.SetDim(false);
+            }
+            return;
+        }
+
+        // ---- 瀵昏矾 ----
         int cx, cy;
         bool inOpen = WorldToCell(transform.position, out cx, out cy);
 
@@ -341,6 +397,17 @@ public class MazeChaser : MonoBehaviour
         if (ringT != null) ringT.Rotate(0f, 40f * dt, 0f, Space.Self);
     }
 
+    /// <summary>踩中陷阱：原地锁住，期间不寻路、不扑击。</summary>
+    public void Snare(float seconds)
+    {
+        if (seconds <= 0f) return;
+        snareTimer = seconds;
+        snareTotal = Mathf.Max(0.01f, seconds);
+        snareAnchor = transform.position;
+        if (snareT != null) snareT.gameObject.SetActive(true);
+        if (vision != null) vision.SetDim(true);
+    }
+
     /// <summary>命中玩家后调用：原地停顿 + 抖动 + 扑击动画。</summary>
     public void Stun(float seconds, Vector3 hitDir)
     {
@@ -363,6 +430,8 @@ public class MazeChaser : MonoBehaviour
     {
         StunTimer = 0f;
         lungeTimer = 0f;
+        snareTimer = 0f;
+        if (snareT != null) snareT.gameObject.SetActive(false);
         transform.position = new Vector3(pos.x, 0.9f, pos.z);
         transform.rotation = Quaternion.identity;
         if (bodyMat != null) bodyMat.color = new Color(0.78f, 0.10f, 0.14f);
