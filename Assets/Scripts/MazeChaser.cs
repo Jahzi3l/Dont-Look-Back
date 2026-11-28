@@ -36,6 +36,7 @@ public class MazeChaser : MonoBehaviour
     Transform ringT;
     Material bodyMat;
     Material eyeMat;
+    VisionCone vision;
     Vector3 stunAnchor;
     float bobPhase;
 
@@ -234,6 +235,9 @@ public class MazeChaser : MonoBehaviour
             float a = i * Mathf.PI * 2f / 40f;
             lr.SetPosition(i, new Vector3(Mathf.Cos(a) * 0.85f, 0f, Mathf.Sin(a) * 0.85f));
         }
+
+        // 锥形视野（纯视觉；追猎者实际仍靠流场寻路，不依赖这个锥）
+        vision = VisionCone.Attach(gameObject, 30f, 11f, new Color(1f, 0.45f, 0.16f), 1.15f);
     }
 
     static Shader UnlitShader()
@@ -281,6 +285,7 @@ public class MazeChaser : MonoBehaviour
             {
                 transform.position = stunAnchor;
                 if (bodyMat != null) bodyMat.color = new Color(0.78f, 0.10f, 0.14f);
+                if (vision != null) vision.SetDim(false);
             }
             return;
         }
@@ -340,6 +345,7 @@ public class MazeChaser : MonoBehaviour
     public void Stun(float seconds, Vector3 hitDir)
     {
         StunTimer = seconds;
+        if (vision != null) vision.SetDim(true);
         stunTotal = Mathf.Max(0.01f, seconds);
         stunAnchor = transform.position;
         Vector3 d = new Vector3(hitDir.x, 0f, hitDir.z);
@@ -360,5 +366,6 @@ public class MazeChaser : MonoBehaviour
         transform.position = new Vector3(pos.x, 0.9f, pos.z);
         transform.rotation = Quaternion.identity;
         if (bodyMat != null) bodyMat.color = new Color(0.78f, 0.10f, 0.14f);
+        if (vision != null) vision.SetDim(false);
     }
 }

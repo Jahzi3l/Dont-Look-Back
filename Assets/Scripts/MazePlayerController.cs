@@ -74,6 +74,9 @@ public class MazePlayerController : MonoBehaviour
         InitOrbitFromOffset();
         camPivot = transform.position;
         camPivotValid = true;
+
+        // 玩家视野锥（纯视觉提示，不改动任何玩法判定）
+        VisionCone.Attach(gameObject, 34f, 9.5f, new Color(0.62f, 0.95f, 1f), 1.5f);
     }
 
     /// <summary>把 inspector 里的初始机位换算成绕角色的距离 + 俯角，保持原来的取景。</summary>
