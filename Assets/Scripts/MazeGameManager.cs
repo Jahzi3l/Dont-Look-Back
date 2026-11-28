@@ -108,6 +108,7 @@ public float spawnMaxFrac = 0.85f;
     private MaterialPropertyBlock playerBlock;
     private Renderer playerRenderer;
     private bool playerTintOn;
+    private SurvivorRig survivorRig;
     private bool uiReady;
     private bool mazeBraided;
     private int braidedDoors;
@@ -1356,6 +1357,16 @@ Vector3 PickSpawnCell()
     void SetPlayerTint(Color target, float k)
     {
         if (player == null) return;
+
+        // 人形外观：按每个部件的基础色插值，衣服 / 皮肤 / 背包的层次不会被一抹色吃掉
+        if (survivorRig == null) survivorRig = player.GetComponent<SurvivorRig>();
+        if (survivorRig != null)
+        {
+            if (k <= 0f) survivorRig.ClearTint();
+            else survivorRig.SetTint(target, k);
+            return;
+        }
+
         if (playerRenderer == null) playerRenderer = player.GetComponent<Renderer>();
         if (playerRenderer == null) return;
 

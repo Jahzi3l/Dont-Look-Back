@@ -15219,6 +15219,13 @@ MonoBehaviour:
   portalSafeFromChaser: 10
   portalCount: 3
   portalMinSpacing: 15
+  trapCount: 5
+  trapArmHoldSeconds: 1.2
+  trapRootSeconds: 3
+  trapRecoverSeconds: 18
+  trapTriggerRadius: 1.05
+  trapInteractRadius: 2.2
+  trapMinSpacing: 6
   abilityCharges: 3
   skillStaminaLockSeconds: 6
   skillInvulnSeconds: 4
@@ -18825,6 +18832,18 @@ MeshFilter:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 796362318}
   m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!134 &800721434
+PhysicMaterial:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: 
+  dynamicFriction: 0.6
+  staticFriction: 0.6
+  bounciness: 0
+  frictionCombine: 0
+  bounceCombine: 0
 --- !u!1 &803158038
 GameObject:
   m_ObjectHideFlags: 0
@@ -49049,7 +49068,7 @@ MonoBehaviour:
   turnSpeed: 720
   gravity: -22
   viewCamera: {fileID: 963194228}
-  cameraOffset: {x: 0, y: 18, z: -13}
+  cameraOffset: {x: 0, y: 8.7, z: -10.35}
   controllable: 1
   mouseSensitivity: 2.6
   pitchSensitivity: 1.8
@@ -49069,7 +49088,7 @@ CharacterController:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1881756346}
-  m_Material: {fileID: 0}
+  m_Material: {fileID: 800721434}
   m_IsTrigger: 0
   m_Enabled: 1
   serializedVersion: 2

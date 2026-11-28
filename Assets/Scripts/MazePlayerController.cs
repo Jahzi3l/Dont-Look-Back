@@ -10,7 +10,7 @@ public class MazePlayerController : MonoBehaviour
     public float gravity = -22f;
     public Transform viewCamera;
     [Tooltip("初始机位（相对角色），只用来决定镜头距离和初始俯角；运行时镜头由鼠标绕角色旋转。")]
-    public Vector3 cameraOffset = new Vector3(0f, 14f, -10f);
+    public Vector3 cameraOffset = new Vector3(0f, 8.7f, -10.35f);
     public bool controllable = true;
 
     [Header("鼠标视角")]
@@ -77,6 +77,9 @@ public class MazePlayerController : MonoBehaviour
 
         // 玩家视野锥（纯视觉提示，不改动任何玩法判定）
         VisionCone.Attach(gameObject, 34f, 9.5f, new Color(0.62f, 0.95f, 1f), 1.5f);
+
+        // 人形外观：替换原来的胶囊，纯视觉，不参与碰撞与操控
+        SurvivorRig.Attach(gameObject);
     }
 
     /// <summary>把 inspector 里的初始机位换算成绕角色的距离 + 俯角，保持原来的取景。</summary>
