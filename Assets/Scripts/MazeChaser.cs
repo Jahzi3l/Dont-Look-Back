@@ -41,10 +41,8 @@ public class MazeChaser : MonoBehaviour
     static readonly int[] DY = { 0, 0, 1, -1 };
 
     // ---------- 视觉 ----------
-    Transform body;
     Transform ringT;
-    Material bodyMat;
-    Material eyeMat;
+    ChaserRig rig;
     VisionCone vision;
     Vector3 stunAnchor;
     float bobPhase;
@@ -198,31 +196,8 @@ public class MazeChaser : MonoBehaviour
     {
         bobPhase = Random.Range(0f, 10f);
 
-        // 红色胶囊身体（胶囊自带 Collider，必须拆）
-        GameObject bodyGo = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-        bodyGo.name = "Body";
-        Destroy(bodyGo.GetComponent<Collider>());
-        bodyGo.transform.SetParent(transform, false);
-        bodyGo.transform.localPosition = Vector3.zero;
-        bodyGo.transform.localScale = new Vector3(1.05f, 1.15f, 1.05f);
-        body = bodyGo.transform;
-        bodyMat = new Material(UnlitShader());
-        bodyMat.color = new Color(0.78f, 0.10f, 0.14f);
-        bodyGo.GetComponent<Renderer>().sharedMaterial = bodyMat;
-
-        // 两只发光眼
-        eyeMat = new Material(UnlitShader());
-        eyeMat.color = new Color(1f, 0.86f, 0.25f);
-        for (int i = 0; i < 2; i++)
-        {
-            GameObject eye = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            eye.name = "Eye" + i;
-            Destroy(eye.GetComponent<Collider>());
-            eye.transform.SetParent(transform, false);
-            eye.transform.localPosition = new Vector3(i == 0 ? -0.24f : 0.24f, 0.52f, 0.52f);
-            eye.transform.localScale = new Vector3(0.2f, 0.2f, 0.2f);
-            eye.GetComponent<Renderer>().sharedMaterial = eyeMat;
-        }
+        // 程序化牛头人骨架（ChaserRig 自带材质、光效与步态）
+        rig = ChaserRig.Attach(gameObject);
 
         // 脚下红环
         GameObject ringGo = new GameObject("Ring");
@@ -242,13 +217,13 @@ public class MazeChaser : MonoBehaviour
         for (int i = 0; i < 40; i++)
         {
             float a = i * Mathf.PI * 2f / 40f;
-            lr.SetPosition(i, new Vector3(Mathf.Cos(a) * 0.85f, 0f, Mathf.Sin(a) * 0.85f));
+            lr.SetPosition(i, new Vector3(Mathf.Cos(a) * 1.0f, 0f, Mathf.Sin(a) * 1.0f));
         }
 
         // 陷阱枷锁环：平时隐藏，被陷阱锁住时出现（锯齿环，和追猎者脚下的红环区分）
         GameObject snareGo = new GameObject("SnareRing");
         snareGo.transform.SetParent(transform, false);
-        snareGo.transform.localPosition = new Vector3(0f, -0.58f, 0f);
+        snareGo.transform.localPosition = new Vector3(0f, -0.72f, 0f);
         snareT = snareGo.transform;
         LineRenderer sr = snareGo.AddComponent<LineRenderer>();
         sr.useWorldSpace = false;
@@ -263,13 +238,13 @@ public class MazeChaser : MonoBehaviour
         for (int i = 0; i < 36; i++)
         {
             float a = i * Mathf.PI * 2f / 36f;
-            float r = (i % 2 == 0) ? 0.98f : 0.74f;
+            float r = (i % 2 == 0) ? 1.15f : 0.88f;
             sr.SetPosition(i, new Vector3(Mathf.Cos(a) * r, 0f, Mathf.Sin(a) * r));
         }
         snareGo.SetActive(false);
 
         // 锥形视野（纯视觉；追猎者实际仍靠流场寻路，不依赖这个锥）
-        vision = VisionCone.Attach(gameObject, 30f, 11f, new Color(1f, 0.45f, 0.16f), 1.15f);
+        vision = VisionCone.Attach(gameObject, 30f, 11f, new Color(1f, 0.45f, 0.16f), 1.9f);
     }
 
     static Shader UnlitShader()
@@ -312,11 +287,10 @@ public class MazeChaser : MonoBehaviour
             float amp = Mathf.Clamp01(StunTimer / Mathf.Max(0.01f, stunTotal)) * 0.07f;
             transform.position = stunAnchor + new Vector3(
                 Mathf.Sin(Time.time * 70f) * amp, 0f, Mathf.Cos(Time.time * 61f) * amp);
-            if (bodyMat != null) bodyMat.color = new Color(0.55f, 0.07f, 0.10f);
             if (StunTimer <= 0f)
             {
                 transform.position = stunAnchor;
-                if (bodyMat != null) bodyMat.color = new Color(0.78f, 0.10f, 0.14f);
+                if (rig != null) rig.ClearTint();
                 if (vision != null) vision.SetDim(false);
             }
             return;
@@ -335,12 +309,11 @@ public class MazeChaser : MonoBehaviour
                 float k = Mathf.Clamp01(snareTimer / Mathf.Max(0.01f, snareTotal));
                 snareT.localScale = Vector3.one * (0.88f + 0.12f * k);
             }
-            if (bodyMat != null) bodyMat.color = new Color(0.72f, 0.30f, 0.06f);
             if (snareTimer <= 0f)
             {
                 transform.position = snareAnchor;
                 if (snareT != null) snareT.gameObject.SetActive(false);
-                if (bodyMat != null) bodyMat.color = new Color(0.78f, 0.10f, 0.14f);
+                if (rig != null) rig.ClearTint();
                 if (vision != null) vision.SetDim(false);
             }
             return;
@@ -405,6 +378,7 @@ public class MazeChaser : MonoBehaviour
         snareTotal = Mathf.Max(0.01f, seconds);
         snareAnchor = transform.position;
         if (snareT != null) snareT.gameObject.SetActive(true);
+        if (rig != null) rig.SetTint(new Color(1f, 0.42f, 0.10f), 0.9f);
         if (vision != null) vision.SetDim(true);
     }
 
@@ -412,6 +386,7 @@ public class MazeChaser : MonoBehaviour
     public void Stun(float seconds, Vector3 hitDir)
     {
         StunTimer = seconds;
+        if (rig != null) rig.SetTint(new Color(0.55f, 0.07f, 0.10f), 1f);
         if (vision != null) vision.SetDim(true);
         stunTotal = Mathf.Max(0.01f, seconds);
         stunAnchor = transform.position;
@@ -434,7 +409,7 @@ public class MazeChaser : MonoBehaviour
         if (snareT != null) snareT.gameObject.SetActive(false);
         transform.position = new Vector3(pos.x, 0.9f, pos.z);
         transform.rotation = Quaternion.identity;
-        if (bodyMat != null) bodyMat.color = new Color(0.78f, 0.10f, 0.14f);
+        if (rig != null) rig.ClearTint();
         if (vision != null) vision.SetDim(false);
     }
 }
