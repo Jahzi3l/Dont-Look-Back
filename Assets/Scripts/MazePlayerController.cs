@@ -9,8 +9,23 @@ public class MazePlayerController : MonoBehaviour
     public float turnSpeed = 720f;
     public float gravity = -22f;
     public Transform viewCamera;
+    [Tooltip("初始机位（相对角色），只用来决定镜头距离和初始俯角；运行时镜头由鼠标绕角色旋转。")]
     public Vector3 cameraOffset = new Vector3(0f, 14f, -10f);
     public bool controllable = true;
+
+    [Header("鼠标视角")]
+    [Tooltip("鼠标横向灵敏度，约等于 0.01 度/像素 × 该值（默认 2.6 ≈ 0.26 度/像素）")]
+    public float mouseSensitivity = 2.6f;
+    [Tooltip("鼠标纵向灵敏度")]
+    public float pitchSensitivity = 1.8f;
+    [Tooltip("镜头最低仰角：越小越接近平视，但容易被墙挡住")]
+    public float minPitch = 30f;
+    [Tooltip("镜头最高仰角：越大越接近俯视")]
+    public float maxPitch = 78f;
+    [Tooltip("反转纵向：鼠标上移时镜头升高、视角下压")]
+    public bool invertY = false;
+    [Tooltip("游戏进行中锁定鼠标指针；按 Esc 临时释放，点左键重新锁定")]
+    public bool lockCursor = true;
 
     public float staminaMax = 100f;
     public float staminaDrain = 25f;
@@ -39,17 +54,51 @@ public class MazePlayerController : MonoBehaviour
     private Vector3 startPosition;
     private Quaternion startRotation;
 
+    // ---------- 视角状态 ----------
+    private float lookYaw;
+    private float lookPitch;
+    private float defaultPitch;
+    private float orbitDistance;
+    private Vector3 camPivot;
+    private bool camPivotValid;
+    private bool cursorLocked;
+    private bool cursorReleased;
+
     void Awake()
     {
         controller = GetComponent<CharacterController>();
         startPosition = transform.position;
         startRotation = transform.rotation;
         CurrentStamina = staminaMax;
+        lookYaw = transform.eulerAngles.y;
+        InitOrbitFromOffset();
+        camPivot = transform.position;
+        camPivotValid = true;
+    }
+
+    /// <summary>把 inspector 里的初始机位换算成绕角色的距离 + 俯角，保持原来的取景。</summary>
+    void InitOrbitFromOffset()
+    {
+        float horizontal = new Vector2(cameraOffset.x, cameraOffset.z).magnitude;
+        orbitDistance = Mathf.Max(1f, cameraOffset.magnitude);
+        float elev = Mathf.Atan2(cameraOffset.y, Mathf.Max(0.01f, horizontal)) * Mathf.Rad2Deg;
+        float lo = Mathf.Min(minPitch, maxPitch);
+        float hi = Mathf.Max(minPitch, maxPitch);
+        defaultPitch = Mathf.Clamp(elev, lo, hi);
+        lookPitch = defaultPitch;
     }
 
     void Update()
     {
-        if (!controllable) return;
+        if (!controllable)
+        {
+            SetCursorLocked(false);
+            return;
+        }
+
+        UpdateCursorState();
+        if (cursorLocked) ReadMouseLook();
+        FaceLookDirection();
 
         float h = 0f;
         float v = 0f;
@@ -58,7 +107,9 @@ public class MazePlayerController : MonoBehaviour
         if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) v -= 1f;
         if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) v += 1f;
 
-        Vector3 move = new Vector3(h, 0f, v);
+        // 移动改成相对镜头：W 永远是"往画面深处走"，转鼠标即转向。
+        Quaternion yawRot = Quaternion.Euler(0f, lookYaw, 0f);
+        Vector3 move = yawRot * new Vector3(h, 0f, v);
         if (move.sqrMagnitude > 1f) move.Normalize();
 
         bool moving = move.sqrMagnitude > 0.001f;
@@ -72,8 +123,6 @@ public class MazePlayerController : MonoBehaviour
 
             if (moving)
             {
-                Quaternion target = Quaternion.LookRotation(move, Vector3.up);
-                transform.rotation = Quaternion.RotateTowards(transform.rotation, target, turnSpeed * Time.deltaTime);
                 Vector3 step = move * phaseMoveSpeed * Time.deltaTime;
                 transform.position += step;
             }
@@ -115,17 +164,68 @@ public class MazePlayerController : MonoBehaviour
 
         float speed = IsSprinting ? sprintSpeed : (IsFatigued ? fatigueSpeed : moveSpeed);
 
-        if (moving)
-        {
-            Quaternion target = Quaternion.LookRotation(move, Vector3.up);
-            transform.rotation = Quaternion.RotateTowards(transform.rotation, target, turnSpeed * Time.deltaTime);
-        }
-
         if (controller.isGrounded && verticalSpeed < 0f) verticalSpeed = -2f;
         verticalSpeed += gravity * Time.deltaTime;
 
         Vector3 velocity = move * speed + Vector3.up * verticalSpeed;
         controller.Move(velocity * Time.deltaTime);
+    }
+
+    // =====================================================================
+    // 鼠标视角
+    // =====================================================================
+    void ReadMouseLook()
+    {
+        float mx = Input.GetAxisRaw("Mouse X") * mouseSensitivity;
+        float my = Input.GetAxisRaw("Mouse Y") * pitchSensitivity;
+        if (invertY) my = -my;
+
+        lookYaw = Mathf.Repeat(lookYaw + mx, 360f);
+        lookPitch = Mathf.Clamp(lookPitch - my, Mathf.Min(minPitch, maxPitch), Mathf.Max(minPitch, maxPitch));
+    }
+
+    /// <summary>角色水平朝向跟住镜头；turnSpeed 决定转身快慢（胶囊体上看不出，但朝向数据是准的）。</summary>
+    void FaceLookDirection()
+    {
+        Quaternion target = Quaternion.Euler(0f, lookYaw, 0f);
+        transform.rotation = Quaternion.RotateTowards(transform.rotation, target, turnSpeed * Time.deltaTime);
+    }
+
+    void UpdateCursorState()
+    {
+        if (!lockCursor)
+        {
+            cursorReleased = true;
+            SetCursorLocked(false);
+            return;
+        }
+
+        if (Input.GetKeyDown(KeyCode.Escape)) cursorReleased = true;
+        if (cursorReleased && Input.GetMouseButtonDown(0)) cursorReleased = false;
+
+        SetCursorLocked(!cursorReleased);
+    }
+
+    void SetCursorLocked(bool locked)
+    {
+        if (cursorLocked == locked) return;
+        cursorLocked = locked;
+        Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
+        Cursor.visible = !locked;
+    }
+
+    void OnDisable()
+    {
+        if (!cursorLocked) return;
+        cursorLocked = false;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+    }
+
+    void OnApplicationFocus(bool hasFocus)
+    {
+        if (!hasFocus) SetCursorLocked(false);
+        else if (controllable && lockCursor && !cursorReleased) SetCursorLocked(true);
     }
 
     public void RestoreStamina(float amount)
@@ -189,6 +289,7 @@ public class MazePlayerController : MonoBehaviour
             transform.position = pos;
         }
         verticalSpeed = 0f;
+        camPivotValid = false;   // 传送后镜头直接跟过去，不要飞一条长线
     }
 
     public void Knockback(Vector3 dir, float distance)
@@ -220,6 +321,11 @@ public class MazePlayerController : MonoBehaviour
         staminaLockTimer = 0f;
         IsPhasing = false;
         phaseTimer = 0f;
+
+        lookYaw = startRotation.eulerAngles.y;
+        lookPitch = defaultPitch;
+        camPivotValid = false;
+        cursorReleased = false;
     }
 
     public void SetStart(Vector3 pos, Quaternion rot)
@@ -232,7 +338,26 @@ public class MazePlayerController : MonoBehaviour
     void LateUpdate()
     {
         if (viewCamera == null) return;
-        Vector3 desired = transform.position + cameraOffset;
+
+        // 位置做一点平滑跟随，但旋转完全跟手：转鼠标时镜头不会拖。
+        Vector3 targetPivot = transform.position;
+        if (!camPivotValid)
+        {
+            camPivot = targetPivot;
+            camPivotValid = true;
+        }
+        else
+        {
+            float k = 1f - Mathf.Exp(-10f * Time.deltaTime);
+            camPivot = Vector3.Lerp(camPivot, targetPivot, k);
+            if ((camPivot - targetPivot).sqrMagnitude > 64f) camPivot = targetPivot;
+        }
+
+        float elev = lookPitch * Mathf.Deg2Rad;
+        Vector3 back = Quaternion.Euler(0f, lookYaw, 0f) * Vector3.back;
+        Vector3 desired = camPivot
+            + back * (orbitDistance * Mathf.Cos(elev))
+            + Vector3.up * (orbitDistance * Mathf.Sin(elev));
 
         Vector3 shake = Vector3.zero;
         if (shakeTime > 0f)
@@ -246,8 +371,7 @@ public class MazePlayerController : MonoBehaviour
             if (shakeTime <= 0f) shakeAmp = 0f;
         }
 
-        float k = 1f - Mathf.Exp(-8f * Time.deltaTime);
-        viewCamera.position = Vector3.Lerp(viewCamera.position, desired, k) + shake;
+        viewCamera.position = desired + shake;
         viewCamera.LookAt(transform.position + Vector3.up * 1.2f);
     }
 }
