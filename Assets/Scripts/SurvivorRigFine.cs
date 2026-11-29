@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -283,7 +283,7 @@ public partial class SurvivorRig
                 V3(0f, -0.055f, 0f), V3(0f, 0.055f, 0.004f), V3(0f, 0.20f, 0.012f),
                 V3(0f, 0.33f, 0.010f), V3(0f, 0.415f, 0.006f), V3(0f, 0.452f, 0f)
             },
-            new float[] { 0.158f, 0.163f, 0.174f, 0.186f, 0.188f, 0.148f },
+            new float[] { 0.158f, 0.163f, 0.176f, 0.194f, 0.200f, 0.150f },
             20, 0.73f, 4);
         PartM("Coat", torsoPivot, coat, Vector3.zero, Quaternion.identity,
               C_JACKET, ProcSurface.Cloth, 0.10f);
@@ -373,11 +373,11 @@ public partial class SurvivorRig
     void BuildArms()
     {
         // 肩 0.43（torso 局部）→ 肘 -0.28 → 腕 -0.26（前臂局部）
-        armL = Node("ArmL", torsoPivot, V3(-0.195f, 0.43f, 0f));
+        armL = Node("ArmL", torsoPivot, V3(-0.203f, 0.43f, 0f));
         armL.localRotation = Quaternion.Euler(0f, 0f, -4f);
         BuildOneArm(armL, true, 1f);
 
-        armR = Node("ArmR", torsoPivot, V3(0.195f, 0.43f, 0f));
+        armR = Node("ArmR", torsoPivot, V3(0.203f, 0.43f, 0f));
         armR.localRotation = Quaternion.Euler(0f, 0f, 4f);
         BuildOneArm(armR, false, -1f);
     }
@@ -386,14 +386,14 @@ public partial class SurvivorRig
     {
         // 肩三角肌：球体埋进外套里，只露一个圆肩
         // 肩三角肌：收小，埋进外套肩头，只露一个圆肩
-        Mesh deltoid = BallAt(new Vector3(0.060f, 0.058f, 0.058f), 18, 14);
-        PartM(left ? "ShoulderL" : "ShoulderR", arm, deltoid, V3(0f, -0.002f, 0f), Quaternion.identity,
+        Mesh deltoid = BallAt(new Vector3(0.062f, 0.058f, 0.062f), 18, 14);
+        PartM(left ? "ShoulderL" : "ShoulderR", arm, deltoid, V3(0f, -0.036f, 0f), Quaternion.identity,
               C_JACKET, ProcSurface.Cloth, 0.10f);
 
         // 上臂：从肩头到肘，外侧略鼓
         Mesh upper = Limb(
             new Vector3[] { V3(0f, 0.030f, 0f), V3(0f, -0.075f, 0.006f), V3(0f, -0.20f, 0.004f), V3(0f, -0.275f, 0f) },
-            new float[] { 0.070f, 0.064f, 0.054f, 0.049f }, 12, 0.96f, 3);
+            new float[] { 0.070f, 0.063f, 0.053f, 0.047f }, 12, 0.96f, 3);
         PartM(left ? "UpperArmL" : "UpperArmR", arm, upper, Vector3.zero, Quaternion.identity,
               C_JACKET_DARK, ProcSurface.Cloth, 0.10f);
 
@@ -410,7 +410,7 @@ public partial class SurvivorRig
         // 前臂：肘部粗、腕部细，袖子在腕口收住
         Mesh lower = Limb(
             new Vector3[] { V3(0f, 0f, 0f), V3(0f, -0.08f, 0.008f), V3(0f, -0.18f, 0.006f), V3(0f, -0.245f, 0f) },
-            new float[] { 0.055f, 0.052f, 0.043f, 0.038f }, 12, 0.95f, 3);
+            new float[] { 0.060f, 0.056f, 0.046f, 0.040f }, 12, 0.95f, 3);
         PartM(left ? "ForearmL" : "ForearmR", fore, lower, Vector3.zero, Quaternion.identity,
               C_JACKET_DARK, ProcSurface.Cloth, 0.11f);
 
@@ -439,7 +439,7 @@ public partial class SurvivorRig
               C_SKIN, ProcSurface.Skin, 0.30f);
 
         // 手掌：宽扁、掌心微微内收
-        Mesh palm = BlockAt(new Vector3(0.041f, 0.052f, 0.023f), 0.50f, 16, 12);
+        Mesh palm = BlockAt(new Vector3(0.046f, 0.057f, 0.026f), 0.50f, 16, 12);
         PartM("Palm", fore, palm, V3(0f, -0.302f, 0.004f), Quaternion.identity,
               C_SKIN, ProcSurface.Skin, 0.32f);
 
@@ -451,20 +451,20 @@ public partial class SurvivorRig
               C_SKIN * 0.86f, ProcSurface.Skin, 0.30f);
 
         // 四根手指：根在掌根，向前微弯，指节略涨
-        float[] xs = { -0.0215f, -0.0072f, 0.0072f, 0.0215f };
-        float[] lens = { 0.036f, 0.042f, 0.039f, 0.031f };
+        float[] xs = { -0.0240f, -0.0080f, 0.0080f, 0.0240f };
+        float[] lens = { 0.039f, 0.045f, 0.042f, 0.033f };
         for (int i = 0; i < 4; i++)
         {
             float x = xs[i];
             float L = lens[i];
-            float y0 = -0.342f;
+            float y0 = -0.346f;
             Vector3[] pts = {
                 V3(x, y0, 0.006f),
                 V3(x, y0 - L * 0.36f, 0.012f),
                 V3(x, y0 - L * 0.72f, 0.016f),
                 V3(x, y0 - L * 0.97f, 0.010f)
             };
-            float r = 0.0115f - i * 0.0007f;
+            float r = 0.0128f - i * 0.0008f;
             Mesh finger = Limb(pts, new float[] { r, r * 0.96f, r * 0.82f, r * 0.62f }, 8, 0.92f, 3);
             PartM("Finger", fore, finger, Vector3.zero, Quaternion.identity,
                   C_SKIN, ProcSurface.Skin, 0.32f);
@@ -506,14 +506,14 @@ public partial class SurvivorRig
     // =====================================================================
     void BuildHead()
     {
-        headPivot = Node("HeadPivot", torsoPivot, V3(0f, 0.48f, 0f));
+        headPivot = Node("HeadPivot", torsoPivot, V3(0f, 0.462f, 0f));
 
         // 脖子：短而粗，领口包住根
         Mesh neck = Limb(
-            new Vector3[] { V3(0f, 0.452f, 0.002f), V3(0f, 0.498f, 0.004f), V3(0f, 0.532f, 0.002f) },
-            new float[] { 0.072f, 0.068f, 0.064f }, 18, 0.94f, 2);
+            new Vector3[] { V3(0f, 0.446f, 0.002f), V3(0f, 0.484f, 0.004f), V3(0f, 0.514f, 0.002f) },
+            new float[] { 0.066f, 0.062f, 0.058f }, 18, 0.94f, 2);
         PartM("Neck", torsoPivot, neck, Vector3.zero, Quaternion.identity,
-              C_SKIN, ProcSurface.Skin, 0.30f);
+              new Color(0.70f, 0.50f, 0.38f), ProcSurface.Skin, 0.34f);
 
         // 头：一整块颅骨。额头微后倾、太阳穴收、颧骨外扩、下颌收成下巴
         const float rx = 0.122f, ry = 0.132f, rz = 0.126f;
@@ -524,41 +524,52 @@ public partial class SurvivorRig
             float px = u.x * rx, py = u.y * ry, pz = u.z * rz;
 
             // 额头：上三分之一略扁，前额后倾
-            float forehead = Mathf.Clamp01((u.y - 0.22f) / 0.78f);
-            py -= forehead * 0.012f;
-            pz += forehead * u.z * 0.008f;
+            float forehead = Mathf.Clamp01((u.y - 0.20f) / 0.80f);
+            py -= forehead * 0.014f;
+            pz -= forehead * Mathf.Clamp01(u.z) * 0.026f;
 
             // 太阳穴：上方两侧收窄
             float temple = Mathf.Clamp01((0.42f - Mathf.Abs(u.y - 0.24f)) / 0.26f) * Mathf.Clamp01((ax - 0.52f) / 0.48f);
-            px -= sx * temple * 0.008f;
+            px -= sx * temple * 0.010f;
 
-            // 颧骨：面中偏下外扩
-            float cheek = Mathf.Exp(-Mathf.Pow((u.y + 0.05f) / 0.24f, 2f)) * Mathf.Clamp01((ax - 0.28f) / 0.72f) * Mathf.Clamp01(u.z * 2.2f);
-            px += sx * cheek * 0.010f;
-            pz += cheek * 0.005f;
+            // 鼻梁：面部中线自上而下前推，做出挺起的鼻背
+            float nx = Mathf.Exp(-Mathf.Pow(u.x / 0.15f, 2f));
+            float ny = Mathf.Exp(-Mathf.Pow((u.y - 0.20f) / 0.30f, 2f));
+            float nose = nx * ny * Mathf.Clamp01(u.z * 1.7f);
+            pz += nose * 0.030f;
 
-            // 下颌：下三分之一收窄
-            float jaw = Mathf.Clamp01((-0.14f - u.y) / 0.86f);
-            px *= 1f - jaw * 0.40f;
-            pz *= 1f - jaw * 0.10f;
+            // 颧骨：眼下外扩
+            float cheek = Mathf.Exp(-Mathf.Pow((u.y - 0.02f) / 0.20f, 2f)) * Mathf.Clamp01((ax - 0.32f) / 0.68f) * Mathf.Clamp01(u.z * 1.9f);
+            px += sx * cheek * 0.012f;
+            pz += cheek * 0.007f;
 
-            // 下巴：轻微前凸
-            float chin = Mathf.Exp(-Mathf.Pow((u.y + 0.84f) / 0.20f, 2f)) * Mathf.Clamp01((u.z - 0.10f) / 0.90f);
-            pz += chin * 0.007f;
+            // 面颊：鼻翼两侧内凹，让颧骨显出来
+            float hollow = Mathf.Exp(-Mathf.Pow((ax - 0.50f) / 0.16f, 2f)) * Mathf.Exp(-Mathf.Pow((u.y + 0.14f) / 0.16f, 2f)) * Mathf.Clamp01(u.z);
+            pz -= hollow * 0.010f;
+
+            // 下颌：下三分之一收窄，略收短
+            float jaw = Mathf.Clamp01((-0.16f - u.y) / 0.84f);
+            px *= 1f - jaw * 0.32f;
+            py += jaw * 0.012f;
+
+            // 下巴：轻微前凸、略收圆
+            float chin = Mathf.Exp(-Mathf.Pow((u.y + 0.80f) / 0.18f, 2f)) * Mathf.Clamp01((u.z - 0.10f) / 0.90f);
+            pz += chin * 0.012f;
+            px *= 1f - chin * 0.08f;
 
             // 后脑：饱满
             float occ = Mathf.Clamp01((-u.z - 0.22f) / 0.78f);
-            pz -= occ * 0.007f;
+            pz -= occ * 0.008f;
 
-            // 眼窝：眼位处浅浅往里压
-            float ex = Mathf.Abs(ax - 0.36f);
-            float ey = Mathf.Abs(u.y - 0.20f);
-            float pit = Mathf.Clamp01(1f - (ex * ex + ey * ey) / 0.020f) * Mathf.Clamp01(u.z);
-            pz -= pit * 0.011f;
+            // 眼窝：眼位处往里压
+            float ex = Mathf.Abs(ax - 0.385f);
+            float ey = Mathf.Abs(u.y - 0.155f);
+            float pit = Mathf.Clamp01(1f - (ex * ex + ey * ey) / 0.020f) * Mathf.Clamp01(u.z * 1.25f);
+            pz -= pit * 0.032f;
 
-            // 眉弓：眼窝上方微微凸起
-            float browBand = Mathf.Exp(-Mathf.Pow((u.y - 0.36f) / 0.10f, 2f)) * Mathf.Clamp01((ax - 0.10f) / 0.55f) * Mathf.Clamp01(u.z);
-            pz += browBand * 0.006f;
+            // 眉弓：眼窝上方横向凸起
+            float browBand = Mathf.Exp(-Mathf.Pow((u.y - 0.34f) / 0.09f, 2f)) * Mathf.Clamp01((ax - 0.08f) / 0.52f) * Mathf.Clamp01(u.z * 1.3f);
+            pz += browBand * 0.011f;
 
             return new Vector3(px, py, pz);
         });
@@ -568,32 +579,48 @@ public partial class SurvivorRig
         // 耳朵：叶片状，略微外翻
         for (int s = -1; s <= 1; s += 2)
         {
-            Mesh ear = BallAt(new Vector3(0.0085f, 0.023f, 0.016f), 14, 12);
-            PartM("Ear", headPivot, ear, V3(s * 0.117f, 0.166f, -0.010f),
+            Mesh ear = BallAt(new Vector3(0.0080f, 0.0205f, 0.0145f), 14, 12);
+            PartM("Ear", headPivot, ear, V3(s * 0.1145f, 0.174f, -0.012f),
                   Quaternion.Euler(0f, s * -6f, s * -9f), C_SKIN * 0.97f, ProcSurface.Skin, 0.30f);
-            Mesh earHole = BallAt(new Vector3(0.0035f, 0.011f, 0.007f), 10, 8);
-            PartM("EarHole", headPivot, earHole, V3(s * 0.118f, 0.168f, 0.001f), Quaternion.identity,
-                  C_SKIN * 0.72f, ProcSurface.Skin, 0.24f);
+            Mesh earHole = BallAt(new Vector3(0.0032f, 0.0095f, 0.0062f), 10, 8);
+            PartM("EarHole", headPivot, earHole, V3(s * 0.1155f, 0.176f, -0.002f), Quaternion.identity,
+                  C_SKIN * 0.84f, ProcSurface.Skin, 0.24f);
         }
 
         // 眼睛：压在眼窝里，眼白薄片、虹膜与瞳孔贴面
         for (int s = -1; s <= 1; s += 2)
         {
-            Mesh white = BallAt(new Vector3(0.0130f, 0.0098f, 0.0060f), 16, 12);
-            PartM("EyeWhite", headPivot, white, V3(s * 0.046f, 0.182f, 0.111f), Quaternion.identity,
-                  new Color(0.92f, 0.90f, 0.87f), ProcSurface.Plain, 0.48f);
+            Mesh white = BallAt(new Vector3(0.0128f, 0.0096f, 0.0060f), 18, 14);
+            PartM("EyeWhite", headPivot, white, V3(s * 0.047f, 0.1805f, 0.0980f), Quaternion.identity,
+                  new Color(0.88f, 0.86f, 0.82f), ProcSurface.Plain, 0.30f);
 
-            Mesh iris = BallAt(new Vector3(0.0078f, 0.0086f, 0.0032f), 14, 10);
-            PartM("Iris", headPivot, iris, V3(s * 0.0455f, 0.181f, 0.1155f), Quaternion.identity,
+            Mesh iris = BallAt(new Vector3(0.0068f, 0.0074f, 0.0030f), 14, 10);
+            PartM("Iris", headPivot, iris, V3(s * 0.0465f, 0.1798f, 0.1010f), Quaternion.identity,
                   new Color(0.27f, 0.17f, 0.10f), ProcSurface.Plain, 0.55f);
 
-            Mesh pupil = BallAt(new Vector3(0.0036f, 0.0042f, 0.0016f), 10, 8);
-            PartM("Pupil", headPivot, pupil, V3(s * 0.0455f, 0.181f, 0.1175f), Quaternion.identity,
+            Mesh pupil = BallAt(new Vector3(0.0034f, 0.0040f, 0.0018f), 10, 8);
+            PartM("Pupil", headPivot, pupil, V3(s * 0.0465f, 0.1798f, 0.1046f), Quaternion.identity,
                   C_EYE, ProcSurface.Plain, 0.60f);
 
-            Mesh glint = BallAt(new Vector3(0.0014f, 0.0014f, 0.0008f), 8, 6);
-            PartM("EyeGlint", headPivot, glint, V3(s * 0.0455f - 0.0020f, 0.184f, 0.1185f), Quaternion.identity,
+            Mesh glint = BallAt(new Vector3(0.0013f, 0.0013f, 0.0009f), 8, 6);
+            PartM("EyeGlint", headPivot, glint, V3(s * 0.0465f - 0.0020f, 0.1828f, 0.1052f), Quaternion.identity,
                   Color.white, ProcSurface.Plain, 0.80f, 0f, true);
+
+            // 上眼睑：压住眼白上缘，眼睛才不是一块贴片
+            Mesh lid = StripAt(
+                new Vector3[] { V3(s * 0.0325f, 0.1872f, 0.1005f), V3(s * 0.047f, 0.1892f, 0.1045f),
+                                V3(s * 0.0615f, 0.1862f, 0.0985f) },
+                new float[] { 0.0046f, 0.0058f, 0.0042f }, Vector3.forward, 0f, 1f, 4);
+            PartM("UpperLid", headPivot, lid, Vector3.zero, Quaternion.identity,
+                  C_SKIN * 0.93f, ProcSurface.Skin, 0.30f);
+
+            // 下眼睑：一条浅弧的眼袋
+            Mesh lidLo = StripAt(
+                new Vector3[] { V3(s * 0.0355f, 0.1725f, 0.097f), V3(s * 0.047f, 0.1715f, 0.101f),
+                                V3(s * 0.0585f, 0.1725f, 0.095f) },
+                new float[] { 0.0030f, 0.0038f, 0.0028f }, Vector3.forward, 0f, 1f, 4);
+            PartM("LowerLid", headPivot, lidLo, Vector3.zero, Quaternion.identity,
+                  C_SKIN * 0.88f, ProcSurface.Skin, 0.28f);
 
         }
 
@@ -610,58 +637,48 @@ public partial class SurvivorRig
 
         // 鼻子：从眉间落下来的鼻梁 + 鼻头 + 两翼
         Mesh noseBridge = Limb(
-            new Vector3[] { V3(0f, 0.205f, 0.106f), V3(0f, 0.186f, 0.114f), V3(0f, 0.166f, 0.122f) },
-            new float[] { 0.0070f, 0.0092f, 0.0115f }, 14, 0.95f, 2);
+            new Vector3[] { V3(0f, 0.188f, 0.108f), V3(0f, 0.174f, 0.120f), V3(0f, 0.160f, 0.132f) },
+            new float[] { 0.0092f, 0.0120f, 0.0144f }, 14, 0.95f, 2);
         PartM("NoseBridge", headPivot, noseBridge, Vector3.zero, Quaternion.identity,
               C_SKIN * 1.01f, ProcSurface.Skin, 0.32f);
-        Mesh noseTip = BallAt(new Vector3(0.0135f, 0.0105f, 0.0115f), 16, 12);
-        PartM("Nose", headPivot, noseTip, V3(0f, 0.1525f, 0.1265f), Quaternion.identity,
+        Mesh noseTip = BallAt(new Vector3(0.0150f, 0.0095f, 0.0100f), 16, 12);
+        PartM("Nose", headPivot, noseTip, V3(0f, 0.1428f, 0.1352f), Quaternion.identity,
               C_SKIN * 1.02f, ProcSurface.Skin, 0.33f);
         for (int s = -1; s <= 1; s += 2)
         {
-            Mesh wing = BallAt(new Vector3(0.0068f, 0.0055f, 0.0065f), 12, 10);
-            PartM("NoseWing", headPivot, wing, V3(s * 0.0140f, 0.1485f, 0.1215f), Quaternion.identity,
+            Mesh wing = BallAt(new Vector3(0.0056f, 0.0044f, 0.0054f), 12, 10);
+            PartM("NoseWing", headPivot, wing, V3(s * 0.0152f, 0.1394f, 0.1258f), Quaternion.identity,
                   C_SKIN * 0.98f, ProcSurface.Skin, 0.30f);
-            Mesh nostril = BallAt(new Vector3(0.0032f, 0.0028f, 0.0030f), 10, 8);
-            PartM("Nostril", headPivot, nostril, V3(s * 0.0092f, 0.1455f, 0.1255f), Quaternion.identity,
-                  C_SKIN * 0.62f, ProcSurface.Skin, 0.24f);
+            Mesh nostril = BallAt(new Vector3(0.0030f, 0.0026f, 0.0026f), 10, 8);
+            PartM("Nostril", headPivot, nostril, V3(s * 0.0104f, 0.1382f, 0.1320f), Quaternion.identity,
+                  C_SKIN * 0.70f, ProcSurface.Skin, 0.24f);
         }
 
         // 嘴：上下唇 + 唇缝
         Mesh lipUp = StripAt(
-            new Vector3[] { V3(-0.023f, 0.1295f, 0.116f), V3(0f, 0.1315f, 0.121f), V3(0.023f, 0.1295f, 0.116f) },
-            new float[] { 0.0028f, 0.0034f, 0.0028f }, Vector3.forward, 0f, 1f, 4);
+            new Vector3[] { V3(-0.0270f, 0.1268f, 0.1212f), V3(0f, 0.1292f, 0.1292f), V3(0.0270f, 0.1268f, 0.1212f) },
+            new float[] { 0.0036f, 0.0044f, 0.0036f }, Vector3.forward, 0f, 1f, 4);
         PartM("LipUp", headPivot, lipUp, Vector3.zero, Quaternion.identity,
-              new Color(0.86f, 0.58f, 0.52f), ProcSurface.Skin, 0.30f);
+              new Color(0.70f, 0.45f, 0.40f), ProcSurface.Skin, 0.30f);
         Mesh lipLo = StripAt(
-            new Vector3[] { V3(-0.021f, 0.1215f, 0.116f), V3(0f, 0.1195f, 0.121f), V3(0.021f, 0.1215f, 0.116f) },
-            new float[] { 0.0030f, 0.0038f, 0.0030f }, Vector3.forward, 0f, 1f, 4);
+            new Vector3[] { V3(-0.0250f, 0.1130f, 0.1208f), V3(0f, 0.1108f, 0.1272f), V3(0.0250f, 0.1130f, 0.1208f) },
+            new float[] { 0.0034f, 0.0042f, 0.0034f }, Vector3.forward, 0f, 1f, 4);
         PartM("LipLow", headPivot, lipLo, Vector3.zero, Quaternion.identity,
-              new Color(0.88f, 0.60f, 0.54f), ProcSurface.Skin, 0.30f);
+              new Color(0.72f, 0.47f, 0.42f), ProcSurface.Skin, 0.30f);
         Mesh mouthLine = StripAt(
-            new Vector3[] { V3(-0.021f, 0.1255f, 0.120f), V3(0f, 0.1250f, 0.1245f), V3(0.021f, 0.1255f, 0.120f) },
-            new float[] { 0.0016f, 0.0020f, 0.0016f }, Vector3.forward, 0f, 1f, 4);
+            new Vector3[] { V3(-0.0215f, 0.1196f, 0.1242f), V3(0f, 0.1190f, 0.1310f), V3(0.0215f, 0.1196f, 0.1242f) },
+            new float[] { 0.0018f, 0.0024f, 0.0018f }, Vector3.forward, 0f, 1f, 4);
         PartM("MouthLine", headPivot, mouthLine, Vector3.zero, Quaternion.identity,
-              new Color(0.55f, 0.34f, 0.30f), ProcSurface.Skin, 0.26f);
+              new Color(0.34f, 0.20f, 0.18f), ProcSurface.Skin, 0.24f);
 
-        // 头发：覆盖颅顶与两侧，刘海压进额头
-        Mesh hair = ProcMesh.Ball(new Vector3(0.131f, 0.128f, 0.133f), 34, 26, u =>
-        {
-            Vector3 p = new Vector3(u.x * 0.131f, u.y * 0.128f, u.z * 0.133f);
-            float low = Mathf.Clamp01((0.16f - u.y) / 0.30f);
-            p.x *= 1f - low * 0.90f;
-            p.z *= 1f - low * 0.80f;
-            p.y += low * 0.010f;
-            float face = Mathf.Clamp01((u.z - 0.42f) / 0.58f) * Mathf.Clamp01((0.42f - u.y) / 0.50f);
-            p.z -= face * 0.020f;
-            return p;
-        });
-        PartM("Hair", headPivot, hair, V3(0f, 0.166f, -0.006f), Quaternion.identity,
+        // 头发：只留一撮压在颅顶的短发，不再包住整颗头
+        Mesh hair = ProcMesh.Ball(new Vector3(0.106f, 0.038f, 0.106f), 32, 24);
+        PartM("Hair", headPivot, hair, V3(0f, 0.258f, -0.004f), Quaternion.identity,
               C_HAIR, ProcSurface.Hair, 0.20f);
 
         // 一缕斜刘海
         Mesh fringe = StripAt(
-            new Vector3[] { V3(-0.052f, 0.246f, 0.098f), V3(-0.010f, 0.258f, 0.112f), V3(0.038f, 0.252f, 0.100f) },
+            new Vector3[] { V3(-0.054f, 0.232f, 0.104f), V3(-0.010f, 0.240f, 0.116f), V3(0.040f, 0.236f, 0.106f) },
             new float[] { 0.012f, 0.017f, 0.010f }, Vector3.forward, 0.004f, 2.2f, 5);
         PartM("Fringe", headPivot, fringe, Vector3.zero, Quaternion.identity,
               C_HAIR, ProcSurface.Hair, 0.22f);
@@ -675,7 +692,7 @@ public partial class SurvivorRig
         }
 
         // 头灯绑带
-        Mesh band = ProcMesh.Ring(0.115f, 0.109f, 0.004f, 0.008f, 28, 6, 360f);
+        Mesh band = ProcMesh.Ring(0.118f, 0.112f, 0.004f, 0.008f, 28, 6, 360f);
         PartM("LampBand", headPivot, band, V3(0f, 0.232f, -0.004f), Quaternion.Euler(6f, 0f, 0f),
               C_JACKET_DARK, ProcSurface.Leather, 0.22f);
 

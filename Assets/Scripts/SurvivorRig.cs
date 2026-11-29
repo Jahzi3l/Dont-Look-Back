@@ -17,8 +17,8 @@ public partial class SurvivorRig : MonoBehaviour
     static readonly Color C_JACKET_DARK = new Color(0.62f, 0.25f, 0.07f);   // 袖子 / 领口
     static readonly Color C_PANTS       = new Color(0.15f, 0.17f, 0.23f);   // 深蓝黑裤
     static readonly Color C_BOOT        = new Color(0.09f, 0.10f, 0.13f);
-    static readonly Color C_SKIN        = new Color(0.93f, 0.74f, 0.60f);
-    static readonly Color C_HAIR        = new Color(0.11f, 0.09f, 0.08f);
+    static readonly Color C_SKIN        = new Color(0.85f, 0.64f, 0.50f);
+    static readonly Color C_HAIR        = new Color(0.20f, 0.16f, 0.14f);
     static readonly Color C_PACK        = new Color(0.10f, 0.28f, 0.32f);   // 深青背包
     static readonly Color C_PACK_DARK   = new Color(0.05f, 0.16f, 0.19f);
     static readonly Color C_STRAP       = new Color(0.28f, 0.19f, 0.11f);
