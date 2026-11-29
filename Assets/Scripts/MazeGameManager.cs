@@ -31,6 +31,8 @@ public float spawnMaxFrac = 0.85f;
     public float loopDoorMinSpacing = 4f;
 
     public int playerHearts = 3;
+    [Tooltip("每局生成的追猎者数量")]
+    public int chaserCount = 1;
     public float chaserSpeed = 7.5f;
     public float chaserHitRadius = 1.15f;
     public float chaserStunSeconds = 2f;
@@ -91,6 +93,9 @@ public float spawnMaxFrac = 0.85f;
     private Transform chaserRoot;
     private readonly List<Transform> coins = new List<Transform>();
     private readonly List<MazeChaser> chasers = new List<MazeChaser>();
+
+    MazeAudio mazeAudio;
+    Texture2D fearTex;
     private Vector3 exitPos;
     private Vector3 startPos;
     private Font uiFont;
@@ -212,7 +217,11 @@ void StartNewGame()
         PickExit(spawn);
 
         SpawnChasers();
-        if (player != null) MazeChaser.RebuildField(player.transform.position);
+        EnsureAudio();
+        skillToast = 5f;
+        skillToastText = "走路很轻；冲刺会把它引过来";
+        if (chasers.Count > 0) MazeChaser.RebuildField(chasers[0].FieldTarget);
+        else if (player != null) MazeChaser.RebuildField(player.transform.position);
 
         RebuildCoins();
         EnsurePortals();
@@ -1282,7 +1291,7 @@ Vector3 PickSpawnCell()
         List<Vector3> chosen = new List<Vector3>();
         float[] relax = new float[] { 1f, 0.75f, 0.5f, 0.3f, 0.15f, 0f };
 
-        for (int c = 0; c < 2; c++)
+        for (int c = 0; c < chaserCount; c++)
         {
             Vector3 pick = pool[Random.Range(0, pool.Count)];
             bool found = false;
@@ -1312,6 +1321,58 @@ Vector3 PickSpawnCell()
             ch.moveSpeed = chaserSpeed;
             chasers.Add(ch);
         }
+    }
+
+    void EnsureAudio()
+    {
+        if (mazeAudio == null) mazeAudio = MazeAudio.Attach(this);
+        mazeAudio.Bind(player != null ? player.transform : null, chasers.Count > 0 ? chasers[0] : null);
+    }
+
+    /// <summary>时间加压：每 30 秒 +0.25 m/s，到 8.5 封顶，始终低于玩家冲刺。</summary>
+    void UpdateChaserPressure()
+    {
+        float ramp = Mathf.Min(chaserSpeed + Mathf.Floor(Elapsed / 30f) * 0.25f, 8.5f);
+        float scale = ramp / Mathf.Max(0.01f, chaserSpeed);
+        for (int i = 0; i < chasers.Count; i++)
+        {
+            if (chasers[i] != null) chasers[i].SpeedScale = scale;
+        }
+    }
+
+    /// <summary>恐惧红晕：越近越红，被看见时脉动加快。</summary>
+    void DrawFearOverlay()
+    {
+        if (player == null || chasers.Count == 0) return;
+
+        Vector3 pp = player.transform.position;
+        float near = 0f;
+        bool seen = false;
+        for (int i = 0; i < chasers.Count; i++)
+        {
+            MazeChaser c = chasers[i];
+            if (c == null) continue;
+            Vector3 cp = c.transform.position;
+            float d = Vector2.Distance(new Vector2(cp.x, cp.z), new Vector2(pp.x, pp.z));
+            near = Mathf.Max(near, 1f - Mathf.Clamp01((d - 5f) / 15f));
+            if (c.SeesPlayer) seen = true;
+        }
+
+        float fear = Mathf.Clamp01(near * 0.55f + (seen ? 0.45f : 0f));
+        if (fear < 0.02f) return;
+
+        if (fearTex == null)
+        {
+            fearTex = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+            fearTex.SetPixel(0, 0, Color.white);
+            fearTex.Apply();
+        }
+
+        float pulse = 1f + Mathf.Sin(Time.time * (seen ? 11f : 5f)) * (seen ? 0.16f : 0.08f);
+        float a = (0.035f + 0.11f * fear) * pulse;
+        GUI.color = new Color(0.72f, 0.03f, 0.05f, Mathf.Clamp01(a));
+        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), fearTex);
+        GUI.color = Color.white;
     }
 
     void ChaseCheck(Vector3 pp)
@@ -1712,6 +1773,7 @@ Vector3 PickSpawnCell()
 
         TimeLeft -= Time.deltaTime;
         Elapsed += Time.deltaTime;
+        UpdateChaserPressure();
 
         for (int i = coins.Count - 1; i >= 0; i--)
         {
@@ -1746,7 +1808,7 @@ Vector3 PickSpawnCell()
                 }
             }
 
-            MazeChaser.RebuildFieldIfNeeded(pp);
+            MazeChaser.RebuildFieldIfNeeded(chasers.Count > 0 ? chasers[0].FieldTarget : pp);
             ChaseCheck(pp);
 
             if (IsPlaying && exitMarker != null && Vector3.Distance(pp, exitPos) < 1.4f)
@@ -2315,7 +2377,11 @@ Vector3 PickSpawnCell()
         if (!uiReady) return;
         if (Event.current.type != EventType.Repaint && Event.current.type != EventType.Layout) return;
 
-        if (Event.current.type == EventType.Repaint) DrawHudV41();
+        if (Event.current.type == EventType.Repaint)
+        {
+            DrawFearOverlay();
+            DrawHudV41();
+        }
 
         if (hurtFloat > 0f)
         {

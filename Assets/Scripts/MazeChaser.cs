@@ -16,6 +16,23 @@ public class MazeChaser : MonoBehaviour
     public float turnSpeed = 900f;
     public float baseY = 0.9f;
 
+    // ---------- 感知 / 记忆 ----------
+    public float rememberSeconds = 3f;
+    public float hearSprintRadius = 16f;
+    public float hearWalkRadius = 6f;
+    /// <summary>时间加压倍率，由 GameManager 每帧写入。</summary>
+    public float SpeedScale = 1f;
+    public bool SeesPlayer { get; private set; }
+    public Vector3 FieldTarget { get { return fieldTarget; } }
+
+    Vector3 fieldTarget;
+    Vector3 lastKnown;
+    float memoryTimer;
+    float lostTimer;
+    float wanderClock;
+    float seenBoost;
+    const float SeenBoostTime = 1.5f;
+
     public float StunTimer { get; private set; }
     float stunTotal;
     public bool IsStunned { get { return StunTimer > 0f; } }
@@ -193,6 +210,9 @@ public class MazeChaser : MonoBehaviour
         MazeChaser c = go.AddComponent<MazeChaser>();
         c.target = target;
         c.game = game;
+        c.fieldTarget = go.transform.position;
+        c.lastKnown = go.transform.position;
+        c.memoryTimer = 0f;
         c.BuildVisual();
         return c;
     }
@@ -271,8 +291,7 @@ public class MazeChaser : MonoBehaviour
         float dt = Time.deltaTime;
 
         // 视野差分：只有真的看见逃生者时，眼睛才冒红光
-        bool sees = !IsStunned && !IsSnared && CanSeeTarget();
-        if (rig != null) rig.SetSight(sees);
+        UpdateSense(dt);
 
         // 攻击起手：不站定，继续向前压；降速 + 转向变钝，给逃生者横向闪避的空间
         if (strikePending)
@@ -348,8 +367,9 @@ public class MazeChaser : MonoBehaviour
     /// <summary>
     /// 沿流场朝玩家移动。speedScale 用来在挥砍时降速，turnLimit 是每秒最大转向角度。
     /// </summary>
-    void FollowPath(float dt, float speedScale, float turnLimit)
+void FollowPath(float dt, float speedScale, float turnLimit)
     {
+        Vector3 goal = fieldTarget;
         int cx, cy;
         bool inOpen = WorldToCell(transform.position, out cx, out cy);
 
@@ -357,14 +377,14 @@ public class MazeChaser : MonoBehaviour
         int myDist;
         if (!inOpen || dist == null)
         {
-            waypoint = target.position;          // 掉进墙里就直线硬追
+            waypoint = goal;                     // 掉进墙里就直线硬走
         }
         else
         {
             myDist = dist[cx, cy];
-            if (myDist <= 1)
+            if (myDist < 0 || myDist <= 1)
             {
-                waypoint = target.position;      // 同格/邻格：直接冲玩家
+                waypoint = goal;                 // 同格/邻格，或流场没铺到：直接冲目标点
             }
             else
             {
@@ -388,7 +408,11 @@ public class MazeChaser : MonoBehaviour
         if (dir.sqrMagnitude > 0.0001f)
         {
             dir.Normalize();
-            Vector3 next = transform.position + dir * (moveSpeed * speedScale) * dt;
+            // 追击时全速，丢失目标后放慢搜索；看见玩家后短暂 +15%
+            float pursue = memoryTimer > 0f ? 1f : 0.72f;
+            float boost = 1f + 0.15f * Mathf.Clamp01(seenBoost / SeenBoostTime);
+            float spd = moveSpeed * SpeedScale * pursue * boost * speedScale;
+            Vector3 next = transform.position + dir * spd * dt;
             next.y = baseY + Mathf.Sin(Time.time * 6f + bobPhase) * 0.04f;
             transform.position = next;
 
@@ -488,8 +512,91 @@ public class MazeChaser : MonoBehaviour
         return true;
     }
 
+        void UpdateSense(float dt)
+    {
+        bool sees = !IsStunned && !IsSnared && CanSeeTarget();
+        bool hears = !IsStunned && !IsSnared && CanHearTarget();
+        SeesPlayer = sees;
+        if (rig != null) rig.SetSight(sees);
+
+        if (sees) seenBoost = SeenBoostTime;
+        else if (seenBoost > 0f) seenBoost = Mathf.Max(0f, seenBoost - dt);
+
+        if (sees || hears)
+        {
+            lastKnown = target.position;
+            memoryTimer = rememberSeconds;
+            lostTimer = 0f;
+            wanderClock = 0f;
+            fieldTarget = lastKnown;
+            if (vision != null) vision.SetDim(false);
+            return;
+        }
+
+        if (memoryTimer > 0f)
+        {
+            memoryTimer -= dt;
+            fieldTarget = lastKnown;
+            if (vision != null) vision.SetDim(false);
+            return;
+        }
+
+        lostTimer += dt;
+        wanderClock += dt;
+        if (vision != null) vision.SetDim(true);
+
+        // 先去最后看见/听见的位置；到了就在附近搜；很久没线索再扩大范围游荡
+        if (lostTimer < 8f && FlatDist(transform.position, lastKnown) > 1.4f)
+        {
+            fieldTarget = lastKnown;
+            return;
+        }
+
+        if (FlatDist(transform.position, fieldTarget) < 1.6f || wanderClock > 12f)
+        {
+            if (lostTimer < 22f) fieldTarget = PickWanderCell(lastKnown, 2, 7);
+            else fieldTarget = PickWanderCell(transform.position, 8, 18);
+            wanderClock = 0f;
+        }
+    }
+
+    bool CanHearTarget()
+    {
+        if (target == null) return false;
+        MazePlayerController pc = target.GetComponent<MazePlayerController>();
+        if (pc != null && pc.IsPhasing) return false;
+        bool sprint = pc != null && pc.IsSprinting;
+        float radius = sprint ? hearSprintRadius : hearWalkRadius;
+        return FlatDist(transform.position, target.position) <= radius;
+    }
+
+    static float FlatDist(Vector3 a, Vector3 b)
+    {
+        float dx = a.x - b.x;
+        float dz = a.z - b.z;
+        return Mathf.Sqrt(dx * dx + dz * dz);
+    }
+
+    Vector3 PickWanderCell(Vector3 around, int minCells, int maxCells)
+    {
+        bool[,] grid = OpenGrid;
+        int ax, ay;
+        WorldToCell(around, out ax, out ay);
+        for (int tries = 0; tries < 24; tries++)
+        {
+            int r = Random.Range(minCells, maxCells + 1);
+            int cx = Mathf.Clamp(ax + Random.Range(-r, r + 1), 0, GridW - 1);
+            int cy = Mathf.Clamp(ay + Random.Range(-r, r + 1), 0, GridH - 1);
+            if (!grid[cx, cy]) continue;
+            Vector3 p = CellCenter(cx, cy);
+            if (FlatDist(p, transform.position) < 2.5f) continue;
+            return p;
+        }
+        return CellCenter(ax, ay);
+    }
+
     /// <summary>每局开始时放到新位置，清掉暂停/动画状态。</summary>
-    public void ResetTo(Vector3 pos)
+public void ResetTo(Vector3 pos)
     {
         StunTimer = 0f;
         lungeTimer = 0f;
@@ -505,5 +612,13 @@ public class MazeChaser : MonoBehaviour
             rig.CancelActions();
         }
         if (vision != null) vision.SetDim(false);
+
+        memoryTimer = 0f;
+        lostTimer = 0f;
+        wanderClock = 0f;
+        seenBoost = 0f;
+        SeesPlayer = false;
+        fieldTarget = transform.position;
+        lastKnown = transform.position;
     }
 }
