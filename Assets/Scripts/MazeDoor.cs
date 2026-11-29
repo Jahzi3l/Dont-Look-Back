@@ -1,0 +1,217 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+/// <summary>
+/// 房间与走廊之间的一扇门。门洞宽 2m，门板向门洞内侧（背离走廊）开启，
+/// 打开后贴在门洞侧墙上，不占通道。玩家轻按 F 开关；追猎者靠近关闭的门会自动撞开。
+/// 门不参与 MazeChaser 的静态寻路网格（门格中心不在门板扫过的范围里），
+/// 所以关门不会把 BFS 场切断。
+/// </summary>
+[DisallowMultipleComponent]
+public class MazeDoor : MonoBehaviour
+{
+    public static readonly List<MazeDoor> All = new List<MazeDoor>();
+
+    [Header("网格坐标")]
+    public int cellX;
+    public int cellY;
+    public int corridorX;
+    public int corridorY;
+    public int roomX;
+    public int roomY;
+
+    [Header("朝向：从门洞格指向走廊的方向")]
+    public Vector3 corridorDir = Vector3.right;
+
+    [Header("门体")]
+    public float doorWidth = 1.9f;
+    public float doorHeight = 2.18f;
+    public bool startOpen = true;
+    public float openSeconds = 0.42f;
+    // 东西向门用 -90°，南北向门用 +90°，保证门板始终往房间一侧收。
+    public float openDegrees = -90f;
+
+    [Header("运行时生成的可视部件（Builder 会填）")]
+    public Transform hinge;
+    public Transform panel;
+    public Collider panelCollider;
+    Collider[] doorColliders;
+
+    bool targetOpen;
+    float open01;
+    float chaserCooldown;
+
+    public bool IsOpenTarget { get { return targetOpen; } }
+
+    /// <summary>门板已经基本合上，玩家挤不过去。</summary>
+    public bool IsClosed
+    {
+        get { return !targetOpen && open01 <= 0.05f; }
+    }
+
+    public Vector3 FocusPoint
+    {
+        get { return transform.position + Vector3.up * 1.1f; }
+    }
+
+    void Awake()
+    {
+        Register(this);
+        transform.rotation = Quaternion.LookRotation(Vector3.Cross(Vector3.up, corridorDir).normalized, Vector3.up);
+        openDegrees = 90f;
+        if (hinge == null) BuildDoorGeometry(null, null, null);
+        if (hinge != null) doorColliders = hinge.GetComponentsInChildren<Collider>(true);
+        targetOpen = startOpen;
+        open01 = startOpen ? 1f : 0f;
+        chaserCooldown = 0f;
+        ApplyOpen();
+    }
+
+    static void Register(MazeDoor d)
+    {
+        if (!All.Contains(d)) All.Add(d);
+    }
+
+    /// <summary>StartNewGame 前调用：清掉上一场景/上一局留下的空引用，重新收集场景里的门。</summary>
+    public static void RefreshRegistry()
+    {
+        All.RemoveAll(d => d == null);
+        MazeDoor[] found = Object.FindObjectsOfType<MazeDoor>(true);
+        if (found.Length == 0) return;   // 场景还没加载完时不要把已有注册清空
+        All.Clear();
+        for (int i = 0; i < found.Length; i++) All.Add(found[i]);
+    }
+
+    public void ResetState()
+    {
+        targetOpen = startOpen;
+        open01 = startOpen ? 1f : 0f;
+        chaserCooldown = 0f;
+        ApplyOpen();
+    }
+
+    public void Toggle()
+    {
+        SetOpen(!targetOpen, false);
+    }
+
+    public void SetOpen(bool open, bool instant)
+    {
+        targetOpen = open;
+        if (instant)
+        {
+            open01 = open ? 1f : 0f;
+            ApplyOpen();
+        }
+    }
+
+    /// <summary>追猎者撞门：冷却内只触发一次，返回是否真的把门打开了。</summary>
+    public bool OpenForChaser()
+    {
+        if (chaserCooldown > 0f) return false;
+        chaserCooldown = 0.9f;
+        if (targetOpen) return false;
+        SetOpen(true, false);
+        return true;
+    }
+
+    void Update()
+    {
+        if (chaserCooldown > 0f) chaserCooldown -= Time.deltaTime;
+
+        float goal = targetOpen ? 1f : 0f;
+        if (!Mathf.Approximately(open01, goal))
+        {
+            open01 = Mathf.MoveTowards(open01, goal, Time.deltaTime / Mathf.Max(0.05f, openSeconds));
+            ApplyOpen();
+        }
+    }
+
+    void ApplyOpen()
+    {
+        if (hinge == null) return;
+        float eased = Mathf.SmoothStep(0f, 1f, open01);
+        hinge.localRotation = Quaternion.Euler(0f, openDegrees * eased, 0f);
+        if (doorColliders != null)
+        {
+            for (int i = 0; i < doorColliders.Length; i++)
+                if (doorColliders[i] != null) doorColliders[i].enabled = open01 < 0.86f;
+        }
+        else if (panelCollider != null)
+        {
+            panelCollider.enabled = open01 < 0.86f;
+        }
+    }
+
+    // =====================================================================
+    // 几何：门根在门洞靠走廊一侧的平面上，本地 +z 沿门板长度，向本地 -x（门洞内）打开
+    // =====================================================================
+    public void BuildDoorGeometry(Material wood, Material iron, Material glow)
+    {
+        if (hinge != null) return;
+
+        if (wood == null) wood = MakeRuntimeMaterial(new Color(0.20f, 0.12f, 0.07f), 0f, 0.24f);
+        if (iron == null) iron = MakeRuntimeMaterial(new Color(0.10f, 0.11f, 0.13f), 0.75f, 0.55f);
+
+        transform.rotation = Quaternion.LookRotation(Vector3.Cross(Vector3.up, corridorDir).normalized, Vector3.up);
+
+        float w = doorWidth;
+        float h = doorHeight;
+        float half = w * 0.5f;
+
+        CreateBox(transform, "Post_L", new Vector3(0f, 1.2f, -half - 0.06f), new Vector3(0.16f, 2.4f, 0.16f), iron);
+        CreateBox(transform, "Post_R", new Vector3(0f, 1.2f, half + 0.06f), new Vector3(0.16f, 2.4f, 0.16f), iron);
+        CreateBox(transform, "Lintel", new Vector3(0f, 2.3f, 0f), new Vector3(0.18f, 0.18f, w + 0.4f), iron);
+        CreateBox(transform, "Threshold", new Vector3(0f, 0.03f, 0f), new Vector3(0.26f, 0.06f, w), iron);
+
+        GameObject hingeGo = new GameObject("Hinge");
+        hingeGo.transform.SetParent(transform, false);
+        hingeGo.transform.localPosition = new Vector3(0f, 0f, -half);
+        hinge = hingeGo.transform;
+
+        GameObject panelGo = CreateBox(hinge, "Panel", new Vector3(0f, h * 0.5f, half), new Vector3(0.1f, h, w - 0.08f), wood);
+        panel = panelGo.transform;
+        panelCollider = panelGo.GetComponent<BoxCollider>();
+
+        // 铁箍和把手挂在铰链上（铰链无缩放，尺寸就是世界尺寸）
+        CreateBox(hinge, "Band_Low", new Vector3(0f, h * 0.22f, half), new Vector3(0.13f, 0.12f, w - 0.12f), iron);
+        CreateBox(hinge, "Band_High", new Vector3(0f, h * 0.78f, half), new Vector3(0.13f, 0.12f, w - 0.12f), iron);
+        CreateBox(hinge, "Handle", new Vector3(0.09f, 1.05f, half + w * 0.34f), new Vector3(0.06f, 0.2f, 0.06f), iron);
+
+        if (glow != null)
+        {
+            GameObject strip = CreateBox(transform, "Glow", new Vector3(0f, 2.22f, 0f), new Vector3(0.1f, 0.05f, w * 0.56f), glow);
+            MeshRenderer mr = strip.GetComponent<MeshRenderer>();
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+        }
+
+        doorColliders = hinge.GetComponentsInChildren<Collider>(true);
+        targetOpen = startOpen;
+        open01 = startOpen ? 1f : 0f;
+        ApplyOpen();
+    }
+
+    static GameObject CreateBox(Transform parent, string name, Vector3 localPos, Vector3 localScale, Material mat)
+    {
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        go.name = name;
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = localPos;
+        go.transform.localScale = localScale;
+        MeshRenderer mr = go.GetComponent<MeshRenderer>();
+        if (mat != null) mr.sharedMaterial = mat;
+        return go;
+    }
+
+    static Material MakeRuntimeMaterial(Color color, float metallic, float smoothness)
+    {
+        Shader sh = Shader.Find("Standard");
+        if (sh == null) sh = Shader.Find("Diffuse");
+        Material m = new Material(sh);
+        m.color = color;
+        m.SetFloat("_Metallic", metallic);
+        m.SetFloat("_Glossiness", smoothness);
+        return m;
+    }
+}

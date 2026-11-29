@@ -45,6 +45,8 @@ public class MazeChaser : MonoBehaviour
     Material snareMat;
     public float SnareLeft { get { return snareTimer; } }
     public bool IsSnared { get { return snareTimer > 0f; } }
+    // brief pause after bashing a door open
+    float doorPause;
 
     // ---------- 共享 BFS 场（两只追猎者目标都是同一个玩家，共用一张表） ----------
     public static int GridW = 33;
@@ -116,6 +118,7 @@ public class MazeChaser : MonoBehaviour
             if (c is CharacterController) continue;
             if (c.GetComponentInParent<MazePlayerController>() != null) continue;
             if (c.GetComponentInParent<MazeChaser>() != null) continue;
+            if (c.GetComponentInParent<MazeDoor>() != null) continue;
             return true;
         }
         return false;
@@ -360,6 +363,13 @@ public class MazeChaser : MonoBehaviour
             return;
         }
 
+        // 刚撞开门，短暂停顿，给逃生者反应时间
+        if (doorPause > 0f)
+        {
+            doorPause -= dt;
+            return;
+        }
+
         FollowPath(dt, 1f, turnSpeed);
     }
 
@@ -432,6 +442,13 @@ void FollowPath(float dt, float speedScale, float turnLimit)
         strikeTimer = rig.AttackImpactDelay;
         rig.PlaySwing();
         return true;
+    }
+
+    /// <summary>撞开一扇门后的短暂停顿（由 GameManager 在门被撞开时调用）。</summary>
+    public void DoorBash(float seconds)
+    {
+        if (seconds <= 0f) return;
+        doorPause = Mathf.Max(doorPause, seconds);
     }
 
     /// <summary>踩中陷阱：原地锁住，期间不寻路、不扑击。</summary>

@@ -10,7 +10,7 @@ public class MazePlayerController : MonoBehaviour
     public float gravity = -22f;
     public Transform viewCamera;
     [Tooltip("初始机位（相对角色），只用来决定镜头距离和初始俯角；运行时镜头由鼠标绕角色旋转。")]
-    public Vector3 cameraOffset = new Vector3(0f, 8.7f, -10.35f);
+    public Vector3 cameraOffset = new Vector3(0f, 0.75f, -3.5f);
     public bool controllable = true;
 
     [Header("鼠标视角")]
@@ -19,9 +19,9 @@ public class MazePlayerController : MonoBehaviour
     [Tooltip("鼠标纵向灵敏度")]
     public float pitchSensitivity = 1.8f;
     [Tooltip("镜头最低仰角：越小越接近平视，但容易被墙挡住")]
-    public float minPitch = 30f;
+    public float minPitch = -8f;
     [Tooltip("镜头最高仰角：越大越接近俯视")]
-    public float maxPitch = 78f;
+    public float maxPitch = 55f;
     [Tooltip("反转纵向：鼠标上移时镜头升高、视角下压")]
     public bool invertY = false;
     [Tooltip("游戏进行中锁定鼠标指针；按 Esc 临时释放，点左键重新锁定")]
@@ -360,8 +360,8 @@ public class MazePlayerController : MonoBehaviour
     {
         if (viewCamera == null) return;
 
-        // 位置做一点平滑跟随，但旋转完全跟手：转鼠标时镜头不会拖。
-        Vector3 targetPivot = transform.position;
+        // 背后跟随：枢轴放在胸口高度，镜头绕它转，不再从头顶俯视。
+        Vector3 targetPivot = transform.position + Vector3.up * 1.45f;
         if (!camPivotValid)
         {
             camPivot = targetPivot;
@@ -369,16 +369,30 @@ public class MazePlayerController : MonoBehaviour
         }
         else
         {
-            float k = 1f - Mathf.Exp(-10f * Time.deltaTime);
+            float k = 1f - Mathf.Exp(-12f * Time.deltaTime);
             camPivot = Vector3.Lerp(camPivot, targetPivot, k);
             if ((camPivot - targetPivot).sqrMagnitude > 64f) camPivot = targetPivot;
         }
 
         float elev = lookPitch * Mathf.Deg2Rad;
         Vector3 back = Quaternion.Euler(0f, lookYaw, 0f) * Vector3.back;
-        Vector3 desired = camPivot
-            + back * (orbitDistance * Mathf.Cos(elev))
-            + Vector3.up * (orbitDistance * Mathf.Sin(elev));
+        Vector3 dir = back * Mathf.Cos(elev) + Vector3.up * Mathf.Sin(elev);
+        float want = orbitDistance;
+
+        // 贴墙时把镜头拉近，别穿进墙里
+        float dist = want;
+        RaycastHit[] hits = Physics.SphereCastAll(camPivot, 0.26f, dir, want, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < hits.Length; i++)
+        {
+            Collider col = hits[i].collider;
+            if (col == null) continue;
+            Transform ct = col.transform;
+            if (ct == transform || ct.IsChildOf(transform)) continue;
+            if (hits[i].distance < dist) dist = hits[i].distance;
+        }
+        if (dist < want) dist = Mathf.Max(0.75f, dist - 0.06f);
+
+        Vector3 desired = camPivot + dir * dist;
 
         Vector3 shake = Vector3.zero;
         if (shakeTime > 0f)
@@ -393,6 +407,6 @@ public class MazePlayerController : MonoBehaviour
         }
 
         viewCamera.position = desired + shake;
-        viewCamera.LookAt(transform.position + Vector3.up * 1.2f);
+        viewCamera.LookAt(camPivot);
     }
 }

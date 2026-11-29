@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 public class MazeGameManager : MonoBehaviour
@@ -15,6 +15,15 @@ public class MazeGameManager : MonoBehaviour
     public float coinPickupRadius = 0.9f;
     [Tooltip("电池之间按走路距离算的最小间距（米），越大铺得越散")]
     public float coinMinSpacing = 6f;
+
+    [Header("垂直层")]
+    [Tooltip("墙顶栈道上的电池数量，0 表示不生成垂直层奖励")]
+    public int roofCoinCount = 3;
+    public bool useLegacyRoofStairs = false;
+    public bool useBraidMaze = false;
+    [Tooltip("墙顶高度，必须与场景里墙的实际高度一致")]
+    public float roofHeight = 2.5f;
+    private const float RoofBatteryY = 3.75f; // 二层楼板顶面 3.0 + 电池悬浮 0.75
 
     public int gridW = 33;
     public int gridH = 33;
@@ -36,6 +45,9 @@ public float spawnMaxFrac = 0.85f;
     public int chaserCount = 1;
     public float chaserSpeed = 7.8f;
     public float chaserHitRadius = 1.15f;
+
+    [Tooltip("追猎者能够到的垂直高度差（米），超过就打不到墙顶上的玩家")]
+    public float chaserVerticalReach = 1.2f;
     public float chaserStunSeconds = 2f;
     public float hurtInvuln = 1.1f;
     public float knockbackDistance = 2f;
@@ -84,6 +96,7 @@ public float spawnMaxFrac = 0.85f;
     public bool AbilityFull { get { return abilityCharge01 >= 0.999f; } }
 
     private Transform coinRoot;
+    private Transform roofRoot;
     private Transform chaserRoot;
     private readonly List<Transform> coins = new List<Transform>();
     private readonly List<MazeChaser> chasers = new List<MazeChaser>();
@@ -134,6 +147,13 @@ public float spawnMaxFrac = 0.85f;
     float trapHoldTimer;
     float trapTriggerFlash;
 
+    MazeDoor doorNear;
+    bool doorFocus;
+    bool doorKeyActive;
+    float doorKeyTimer;
+    const float doorInteractRadius = 2.8f;
+    const float doorTapSeconds = 0.28f;
+
     private GUIStyle skillStyle;
     float abilityCharge01;
     bool shieldArmed;
@@ -161,7 +181,7 @@ public float spawnMaxFrac = 0.85f;
             if (ec != null) ec.enabled = false;
         }
 
-        BraidMaze();
+        if (useBraidMaze) BraidMaze();
         MazeChaser.ResetGrid();
         StartNewGame();
     }
@@ -189,6 +209,7 @@ void StartNewGame()
         skillToast = 0f;
         skillToastText = "";
 
+        ResetDoors();
         Vector3 spawn = startPos;
         if (player != null)
         {
@@ -210,6 +231,7 @@ void StartNewGame()
 
         RebuildCoins(spawn);
         BuildTraps();
+        if (useLegacyRoofStairs) BuildRoofLayer(spawn); else BuildUpperFloorCoins();
 
         SetPlayerTint(Color.white, 0f);
     }
@@ -869,6 +891,99 @@ Vector3 PickSpawnCell()
         return m;
     }
 
+    // ===================== 门 =====================
+    void ResetDoors()
+    {
+        MazeDoor.RefreshRegistry();
+        for (int i = 0; i < MazeDoor.All.Count; i++)
+        {
+            if (MazeDoor.All[i] != null) MazeDoor.All[i].ResetState();
+        }
+    }
+
+    // 玩家轻按 F 开关最近的门；陷阱长按 E（远离门时 F 也可以）。
+    // 门附近 F 始终留给门，避免门口陷阱把门键抢走。
+    void UpdateDoors()
+    {
+        doorNear = null;
+        doorFocus = false;
+        if (player == null) return;
+        if (MazeDoor.All.Count == 0) MazeDoor.RefreshRegistry();
+        Vector3 pp = player.transform.position;
+
+        // 追猎者撞门：门只是玩家的障碍，不该把它困在房间里。
+        for (int i = 0; i < MazeDoor.All.Count; i++)
+        {
+            MazeDoor d = MazeDoor.All[i];
+            if (d == null) continue;
+            for (int c = 0; c < chasers.Count; c++)
+            {
+                MazeChaser ch = chasers[c];
+                if (ch == null) continue;
+                float dx = ch.transform.position.x - d.transform.position.x;
+                float dz = ch.transform.position.z - d.transform.position.z;
+                if (dx * dx + dz * dz > 2.2f * 2.2f) continue;
+                if (d.OpenForChaser()) ch.DoorBash(0.32f);
+            }
+        }
+
+        // 门都在一层；上了二层就不再抢 F。
+        if (pp.y > 2.0f)
+        {
+            doorKeyActive = false;
+            doorKeyTimer = 0f;
+            return;
+        }
+
+        float best = doorInteractRadius * doorInteractRadius;
+        for (int i = 0; i < MazeDoor.All.Count; i++)
+        {
+            MazeDoor d = MazeDoor.All[i];
+            if (d == null) continue;
+            Vector3 fp = d.FocusPoint;
+            float dx = fp.x - pp.x;
+            float dz = fp.z - pp.z;
+            float d2 = dx * dx + dz * dz;
+            if (d2 <= best) { best = d2; doorNear = d; }
+        }
+        if (doorNear == null)
+        {
+            doorKeyActive = false;
+            doorKeyTimer = 0f;
+            return;
+        }
+
+        float doorDist = Mathf.Sqrt(best);
+        // 门优先：F 轻按开关门；陷阱改用 E 上膛，避免门口抢键。
+        doorFocus = true;
+
+        if (Input.GetKeyDown(KeyCode.F))
+        {
+            doorKeyActive = true;
+            doorKeyTimer = 0f;
+        }
+        if (doorKeyActive && Input.GetKey(KeyCode.F))
+            doorKeyTimer += Time.unscaledDeltaTime;
+
+        if (doorKeyActive && Input.GetKeyUp(KeyCode.F))
+        {
+            doorKeyActive = false;
+            if (doorKeyTimer <= doorTapSeconds)
+            {
+                if (doorNear.IsOpenTarget && doorDist < 1.0f)
+                {
+                    ShowSkillToast("门边太窄，退后一步再关", 1.4f);
+                }
+                else
+                {
+                    doorNear.Toggle();
+                    ShowSkillToast(doorNear.IsOpenTarget ? "门已打开" : "门已关上", 1.0f);
+                }
+            }
+            doorKeyTimer = 0f;
+        }
+    }
+
     // ===================== 陷阱 =====================
     // 每局重新铺一遍：沿出生点→出口的主路线等距埋点，不堆在没人走的角落。
     // 陷阱是“提前埋、引它踩”的伏笔，不该堆在没人走的角落。
@@ -890,78 +1005,131 @@ Vector3 PickSpawnCell()
         int sx = Mathf.Clamp(Mathf.RoundToInt((spawnPos.x - cell * 0.5f) / cell), 0, gridW - 1);
         int sy = Mathf.Clamp(Mathf.RoundToInt((spawnPos.z - cell * 0.5f) / cell), 0, gridH - 1);
         int[,] fromSpawn = BuildDistanceFrom(sx, sy);
-        int routeLen = (exitDistField != null && exitDistField[sx, sy] >= 0) ? exitDistField[sx, sy] : -1;
         int ex = Mathf.Clamp(Mathf.RoundToInt((exitPos.x - cell * 0.5f) / cell), 0, gridW - 1);
         int ey = Mathf.Clamp(Mathf.RoundToInt((exitPos.z - cell * 0.5f) / cell), 0, gridH - 1);
         int want = Mathf.Max(1, trapCount);
 
-        // 先排除出生点/出口附近，再在全图用“最远点采样”铺开：
-        // 每座新陷阱都尽量远离已有陷阱，这样整张图都有覆盖，而不是沿主路线排队。
-        // Spread traps over the whole map: exclude the spawn/exit neighbourhood,
-        // then pick at most one trap per quadrant so they cannot all pile up near spawn.
-        List<Vector2Int> cand = new List<Vector2Int>();
+        // 追猎者真正会走的路：以它出生点为源再做一张距离场。
+        // 门是房间唯一的出入口，把陷阱铺在门外的走廊格上，它每进一次房间就得过一次。
+        int[,] fromChaser = null;
+        if (chasers.Count > 0 && chasers[0] != null)
+        {
+            Vector3 cp = chasers[0].transform.position;
+            int cx = Mathf.Clamp(Mathf.RoundToInt((cp.x - cell * 0.5f) / cell), 0, gridW - 1);
+            int cy = Mathf.Clamp(Mathf.RoundToInt((cp.z - cell * 0.5f) / cell), 0, gridH - 1);
+            fromChaser = BuildDistanceFrom(cx, cy);
+        }
+
+        List<Vector2Int> doorCand = new List<Vector2Int>();
+        List<Vector2Int> corridorCand = new List<Vector2Int>();
+        List<Vector2Int> broadCand = new List<Vector2Int>();
+
+        for (int i = 0; i < MazeDoor.All.Count; i++)
+        {
+            MazeDoor d = MazeDoor.All[i];
+            if (d == null) continue;
+            int cx = d.corridorX, cy = d.corridorY;
+            if (cx < 1 || cy < 1 || cx >= gridW - 1 || cy >= gridH - 1) continue;
+            if (!open[cx, cy]) continue;
+            if (fromSpawn[cx, cy] < 0) continue;
+            if (Vector3.Distance(CellCenter(cx, cy), spawnPos) < 10f) continue;
+            if (Vector3.Distance(CellCenter(cx, cy), exitPos) < 8f) continue;
+            Vector2Int v = new Vector2Int(cx, cy);
+            if (!doorCand.Contains(v)) doorCand.Add(v);
+        }
+
+        // 兜底 1：走廊格（x=10/22 或 y=10/22）。门不够时至少贴着都会走的通道。
         for (int x = 1; x < gridW - 1; x++)
         {
             for (int y = 1; y < gridH - 1; y++)
             {
-                if (!open[x, y]) continue;
-                if (fromSpawn[x, y] < 0) continue;
-                Vector3 p = CellCenter(x, y);
-                if (Vector3.Distance(p, spawnPos) < 12f) continue;
-                if (Vector3.Distance(p, exitPos) < 10f) continue;
-                cand.Add(new Vector2Int(x, y));
+                if (x != 10 && x != 22 && y != 10 && y != 22) continue;
+                if (!open[x, y] || fromSpawn[x, y] < 0) continue;
+                if (Vector3.Distance(CellCenter(x, y), spawnPos) < 10f) continue;
+                if (Vector3.Distance(CellCenter(x, y), exitPos) < 8f) continue;
+                corridorCand.Add(new Vector2Int(x, y));
             }
         }
-        if (cand.Count == 0)
+
+        // 兜底 2：任何远离出生点、有两条以上通路的开格（只在门/走廊都不够时用）。
+        for (int x = 1; x < gridW - 1; x++)
         {
-            for (int x = 1; x < gridW - 1; x++)
-                for (int y = 1; y < gridH - 1; y++)
-                    if (open[x, y]) cand.Add(new Vector2Int(x, y));
+            for (int y = 1; y < gridH - 1; y++)
+            {
+                if (!open[x, y] || fromSpawn[x, y] < 0) continue;
+                if (Vector3.Distance(CellCenter(x, y), spawnPos) < 12f) continue;
+                if (Vector3.Distance(CellCenter(x, y), exitPos) < 10f) continue;
+                int nb = 0;
+                if (open[x + 1, y]) nb++;
+                if (open[x - 1, y]) nb++;
+                if (open[x, y + 1]) nb++;
+                if (open[x, y - 1]) nb++;
+                if (nb >= 2) broadCand.Add(new Vector2Int(x, y));
+            }
         }
 
         List<Vector2Int> picked = new List<Vector2Int>();
-        int sectors = Mathf.Min(want, 4);
-        float minGap = Mathf.Min(trapMinSpacing, 12f);
-        int halfX = gridW / 2;
-        int halfY = gridH / 2;
-        for (int q = 0; q < sectors; q++)
+        float minGap = Mathf.Min(trapMinSpacing, 10f);
+        int doorwayCount = 0;
+        int pathCount = 0;
+
+        bool IsOnChaserRoute(Vector2Int c)
         {
-            int x0 = (q % 2 == 0) ? 1 : halfX;
-            int x1 = (q % 2 == 0) ? halfX : gridW - 1;
-            int y0 = (q < 2) ? 1 : halfY;
-            int y1 = (q < 2) ? halfY : gridH - 1;
-            Vector2Int best = Vector2Int.zero;
-            float bestScore = float.MinValue;
-            bool found = false;
-
-            for (int i = 0; i < cand.Count; i++)
-            {
-                int cx = cand[i].x, cy = cand[i].y;
-                if (cx < x0 || cx >= x1 || cy < y0 || cy >= y1) continue;
-
-                int nb = 0;
-                if (open[cx + 1, cy]) nb++;
-                if (open[cx - 1, cy]) nb++;
-                if (open[cx, cy + 1]) nb++;
-                if (open[cx, cy - 1]) nb++;
-                if (nb < 2) continue;
-
-                float nearestTrap = float.MaxValue;
-                for (int k = 0; k < picked.Count; k++)
-                    nearestTrap = Mathf.Min(nearestTrap, Vector3.Distance(CellCenter(cx, cy), CellCenter(picked[k].x, picked[k].y)));
-                if (picked.Count > 0 && nearestTrap < minGap) continue;
-
-                float score = picked.Count == 0
-                    ? Vector3.Distance(CellCenter(cx, cy), spawnPos)
-                    : nearestTrap;
-                score += Random.Range(0f, 1.5f);
-                if (score > bestScore) { bestScore = score; best = new Vector2Int(cx, cy); found = true; }
-            }
-
-            if (!found) continue;
-            picked.Add(best);
-            traps.Add(MazeTrap.Create(root.transform, CellCenter(best.x, best.y), traps.Count));
+            if (fromChaser == null) return false;
+            if (fromChaser[sx, sy] < 0) return false;
+            if (fromChaser[c.x, c.y] < 0 || fromSpawn[c.x, c.y] < 0) return false;
+            return fromChaser[c.x, c.y] + fromSpawn[c.x, c.y] == fromChaser[sx, sy];
         }
+
+        void PickFrom(List<Vector2Int> cand, bool doorway)
+        {
+            while (picked.Count < want)
+            {
+                Vector2Int best = Vector2Int.zero;
+                float bestScore = float.MinValue;
+                bool found = false;
+
+                for (int i = 0; i < cand.Count; i++)
+                {
+                    Vector2Int c = cand[i];
+                    if (picked.Contains(c)) continue;
+
+                    bool tooClose = false;
+                    for (int k = 0; k < picked.Count; k++)
+                    {
+                        if (Vector3.Distance(CellCenter(c.x, c.y), CellCenter(picked[k].x, picked[k].y)) < minGap)
+                        {
+                            tooClose = true;
+                            break;
+                        }
+                    }
+                    if (tooClose) continue;
+
+                    bool onRoute = IsOnChaserRoute(c);
+                    float score = Vector3.Distance(CellCenter(c.x, c.y), spawnPos);
+                    if (onRoute) score += 1000f;
+                    score += Random.Range(0f, 6f);
+
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        best = c;
+                        found = true;
+                    }
+                }
+
+                if (!found) break;
+                picked.Add(best);
+                traps.Add(MazeTrap.Create(root.transform, CellCenter(best.x, best.y), traps.Count));
+                if (doorway) doorwayCount++;
+                if (IsOnChaserRoute(best)) pathCount++;
+            }
+        }
+
+        PickFrom(doorCand, true);
+        if (picked.Count < want) PickFrom(corridorCand, false);
+        if (picked.Count < want) PickFrom(broadCand, false);
+
         float minPair = -1f;
         for (int i = 0; i < traps.Count; i++)
         {
@@ -971,8 +1139,8 @@ Vector3 PickSpawnCell()
                 if (minPair < 0f || d < minPair) minPair = d;
             }
         }
-        Debug.Log(string.Format("[Maze] 陷阱 {0} 座 · 全图分区 · 最近两座 {1:F1} 米 · 主路线 {2} 格",
-            traps.Count, minPair, Mathf.Max(0, routeLen)));
+        Debug.Log(string.Format("[Maze] 陷阱 {0} 座 · 门口咽喉 {1} 座 · 追猎路径 {2} 座 · 最近两座 {3:F1} 米",
+            traps.Count, doorwayCount, pathCount, minPair));
     }
 
     void UpdateTraps()
@@ -1003,12 +1171,14 @@ Vector3 PickSpawnCell()
             }
         }
 
-        // 长按 F 激活。上膛会发出响声，附近的追猎者会循声过来——这是这套陷阱的代价。
+        // 长按 E 上膛；远离门时 F 也能用。门口优先把 F 留给门。
         bool canArm = trapNear != null && trapNear.State == MazeTrap.TrapState.Inactive;
-        bool holdF = Input.GetKey(KeyCode.F) || Input.GetKey(KeyCode.E);
+        bool holdE = Input.GetKey(KeyCode.E);
+        bool holdF = Input.GetKey(KeyCode.F) && !doorFocus;
+        bool holdTrap = holdE || holdF;
         if (canArm)
         {
-            if (holdF)
+            if (holdTrap)
             {
                 trapHoldTimer = Mathf.Min(trapArmHoldSeconds, trapHoldTimer + Time.unscaledDeltaTime);
                 if (trapHoldTimer >= trapArmHoldSeconds)
@@ -1039,7 +1209,7 @@ Vector3 PickSpawnCell()
         }
 
         // 按住 F 蹲下去操作机关；一激活就起身，靠 TrapArmSnap 补拍一下按下去。
-        if (player != null) player.SetTrapInteracting(canArm && holdF);
+        if (player != null) player.SetTrapInteracting(canArm && holdTrap);
 
         CheckTrapTriggers();
     }
@@ -1216,6 +1386,7 @@ Vector3 PickSpawnCell()
             Vector3 cp = c.transform.position;
             float dx = cp.x - pp.x;
             float dz = cp.z - pp.z;
+            if (Mathf.Abs(cp.y - pp.y) > chaserVerticalReach) continue;   // 打不到墙顶的玩家
             if (dx * dx + dz * dz > chaserHitRadius * chaserHitRadius) continue;
             // 先起手挥刀，伤害等刀落下的那一拍再结算
             c.BeginStrike();
@@ -1230,6 +1401,7 @@ Vector3 PickSpawnCell()
         if (invulnTimer > 0f) return;
 
         Vector3 d = player.transform.position - chaser.transform.position;
+        if (Mathf.Abs(d.y) > chaserVerticalReach) return;   // 墙顶/高台上够不着
         d.y = 0f;
         float reach = chaserHitRadius + 0.35f;
         if (d.sqrMagnitude > reach * reach) return;   // 起手期间跑掉了就落空
@@ -1556,6 +1728,182 @@ Vector3 PickSpawnCell()
         coins.Add(coin.transform);
     }
 
+    void BuildUpperFloorCoins()
+    {
+        int n = Mathf.Max(0, roofCoinCount);
+        if (n == 0) return;
+        Vector3[] spots = new Vector3[]
+        {
+            new Vector3(33f, 0f, 33f),
+            new Vector3(33f, 0f, 3f),
+            new Vector3(33f, 0f, 63f),
+            new Vector3(3f, 0f, 33f),
+            new Vector3(63f, 0f, 33f),
+            new Vector3(3f, 0f, 3f),
+            new Vector3(63f, 0f, 63f),
+        };
+        for (int i = 0; i < n && i < spots.Length; i++)
+        {
+            Vector3 p = spots[i];
+            p.y = RoofBatteryY;
+            SpawnCoinAt(p);
+            if (coins.Count > 0) coins[coins.Count - 1].name = "Battery_Roof";
+        }
+    }
+    void BuildRoofLayer(Vector3 spawnPos)
+    {
+        if (roofRoot != null) Destroy(roofRoot.gameObject);
+        GameObject root = new GameObject("RoofLayer");
+        root.transform.SetParent(transform, false);
+        roofRoot = root.transform;
+
+        GameObject wallGo = GameObject.Find("MazeRoot/Walls");
+        if (wallGo == null) return;
+
+        bool[,] solid = new bool[gridW, gridH];
+        List<Vector2Int> cells = new List<Vector2Int>();
+        Material wallMat = null;
+        foreach (Transform t in wallGo.transform)
+        {
+            if (!t.gameObject.activeInHierarchy) continue;
+            int gx = Mathf.RoundToInt(t.position.x / cell - 0.5f);
+            int gy = Mathf.RoundToInt(t.position.z / cell - 0.5f);
+            if (gx < 0 || gy < 0 || gx >= gridW || gy >= gridH) continue;
+            solid[gx, gy] = true;
+            cells.Add(new Vector2Int(gx, gy));
+            if (wallMat == null)
+            {
+                Renderer wr = t.GetComponent<Renderer>();
+                if (wr != null) wallMat = wr.sharedMaterial;
+            }
+        }
+        if (cells.Count == 0) return;
+
+        int sx, sy;
+        MazeChaser.WorldToCell(spawnPos, out sx, out sy);
+
+        Vector2Int[] dirs = { Vector2Int.right, Vector2Int.left, Vector2Int.up, Vector2Int.down };
+
+        Vector2Int bestWall = new Vector2Int(-1, -1);
+        Vector2Int bestDir = Vector2Int.zero;
+        int bestScore = int.MaxValue;
+        for (int i = 0; i < cells.Count; i++)
+        {
+            Vector2Int w = cells[i];
+            int md = Mathf.Abs(w.x - sx) + Mathf.Abs(w.y - sy);
+            if (md < 4 || md > 14) continue;
+            for (int k = 0; k < 4; k++)
+            {
+                Vector2Int d = dirs[k];
+                Vector2Int c1 = w + d;
+                Vector2Int c2 = w + d + d;
+                if (c1.x < 1 || c1.y < 1 || c2.x < 1 || c2.y < 1) continue;
+                if (c1.x >= gridW - 1 || c1.y >= gridH - 1) continue;
+                if (c2.x >= gridW - 1 || c2.y >= gridH - 1) continue;
+                if (solid[c1.x, c1.y] || solid[c2.x, c2.y]) continue;
+                int score = Mathf.Abs(md - 8);
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestWall = w;
+                    bestDir = d;
+                }
+            }
+        }
+        if (bestWall.x < 0) return;
+
+        const int steps = 8;
+        float stepH = roofHeight / steps;
+        const float stepD = 0.5f;
+        Vector3 wallCenter = new Vector3(bestWall.x * cell + cell * 0.5f, 0f, bestWall.y * cell + cell * 0.5f);
+        Vector3 dirV = new Vector3(bestDir.x, 0f, bestDir.y);
+        Quaternion face = Quaternion.LookRotation(dirV, Vector3.up);
+
+        Material stairMat = wallMat;
+        if (wallMat != null)
+        {
+            stairMat = new Material(wallMat);
+            stairMat.color = new Color(0.92f, 0.52f, 0.16f, 1f);
+        }
+
+        GameObject stairRoot = new GameObject("RoofStairs");
+        stairRoot.transform.SetParent(root.transform, false);
+        stairRoot.transform.position = wallCenter;
+        stairRoot.transform.rotation = face;
+
+        for (int k = 1; k <= steps; k++)
+        {
+            GameObject s = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            s.name = "Step" + k;
+            s.transform.SetParent(stairRoot.transform, false);
+            float h = k * stepH;
+            float along = 1f + (steps - k) * stepD + stepD * 0.5f;
+            s.transform.localPosition = new Vector3(0f, h * 0.5f, along);
+            s.transform.localScale = new Vector3(1.8f, h, stepD);
+            Renderer sr = s.GetComponent<Renderer>();
+            if (sr != null && stairMat != null) sr.sharedMaterial = stairMat;
+        }
+
+        int[,] comp = new int[gridW, gridH];
+        for (int x = 0; x < gridW; x++)
+            for (int y = 0; y < gridH; y++)
+                comp[x, y] = -1;
+        int compId = 0;
+        for (int i = 0; i < cells.Count; i++)
+        {
+            Vector2Int s0 = cells[i];
+            if (comp[s0.x, s0.y] >= 0) continue;
+            Queue<Vector2Int> q = new Queue<Vector2Int>();
+            q.Enqueue(s0);
+            comp[s0.x, s0.y] = compId;
+            while (q.Count > 0)
+            {
+                Vector2Int c = q.Dequeue();
+                for (int k = 0; k < 4; k++)
+                {
+                    Vector2Int n = c + dirs[k];
+                    if (n.x < 0 || n.y < 0 || n.x >= gridW || n.y >= gridH) continue;
+                    if (!solid[n.x, n.y] || comp[n.x, n.y] >= 0) continue;
+                    comp[n.x, n.y] = compId;
+                    q.Enqueue(n);
+                }
+            }
+            compId++;
+        }
+
+        int stairComp = comp[bestWall.x, bestWall.y];
+        List<Vector2Int> roofSpots = new List<Vector2Int>();
+        for (int i = 0; i < cells.Count; i++)
+        {
+            Vector2Int c = cells[i];
+            if (comp[c.x, c.y] != stairComp) continue;
+            int d = Mathf.Abs(c.x - bestWall.x) + Mathf.Abs(c.y - bestWall.y);
+            if (d >= 2) roofSpots.Add(c);
+        }
+        roofSpots.Sort((a, b) =>
+        {
+            int da = Mathf.Abs(a.x - bestWall.x) + Mathf.Abs(a.y - bestWall.y);
+            int db = Mathf.Abs(b.x - bestWall.x) + Mathf.Abs(b.y - bestWall.y);
+            return db.CompareTo(da);
+        });
+
+        if (roofCoinCount > 0) SpawnRoofBattery(bestWall);
+        for (int i = 1; i < roofCoinCount && roofSpots.Count > 0; i++)
+        {
+            int pick = (roofSpots.Count - 1) * i / (roofCoinCount - 1);
+            if (pick >= roofSpots.Count) pick = roofSpots.Count - 1;
+            SpawnRoofBattery(roofSpots[pick]);
+            roofSpots.RemoveAt(pick);
+        }
+    }
+
+    void SpawnRoofBattery(Vector2Int c)
+    {
+        Vector3 p = new Vector3(c.x * cell + cell * 0.5f, RoofBatteryY, c.y * cell + cell * 0.5f);
+        SpawnCoinAt(p);
+        if (coins.Count > 0) coins[coins.Count - 1].name = "Battery_Roof";
+    }
+
     Vector3 CellCenter(int x, int y)
     {
         return new Vector3(x * cell + cell * 0.5f, 0.9f, y * cell + cell * 0.5f);
@@ -1626,6 +1974,7 @@ Vector3 PickSpawnCell()
         if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)) TryUseSkill(2);
         if (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3)) TryUseSkill(3);
 
+        UpdateDoors();
         UpdateTraps();
 
         if (player != null && player.transform.position.y < -3f)
@@ -1644,7 +1993,8 @@ Vector3 PickSpawnCell()
             Transform c = coins[i];
             if (c == null) { coins.RemoveAt(i); continue; }
             c.Rotate(0f, 140f * Time.deltaTime, 0f, Space.World);
-            float bob = 0.75f + Mathf.Sin(Time.time * 2.2f + i) * 0.12f;
+            float baseY = c.name == "Battery_Roof" ? RoofBatteryY : 0.75f;
+            float bob = baseY + Mathf.Sin(Time.time * 2.2f + i) * 0.12f;
             Vector3 p = c.position;
             c.position = new Vector3(p.x, bob, p.z);
         }
@@ -1659,7 +2009,8 @@ Vector3 PickSpawnCell()
                 Vector3 cp = c.position;
                 float dx = cp.x - pp.x;
                 float dz = cp.z - pp.z;
-                if (dx * dx + dz * dz < coinPickupRadius * coinPickupRadius)
+                float dy = cp.y - pp.y;
+                if (dx * dx + dz * dz < coinPickupRadius * coinPickupRadius && Mathf.Abs(dy) < 1.4f)
                 {
                     coins.RemoveAt(i);
                     Destroy(c.gameObject);
@@ -2150,7 +2501,7 @@ Vector3 PickSpawnCell()
             if (trapNear.State == MazeTrap.TrapState.Inactive)
             {
                 string promptLeft = "按住";
-                string promptRight = "激活陷阱";
+                string promptRight = doorFocus ? "上膛" : "激活陷阱";
                 float keyD = 38f * s;
                 float gap = 12f * s;
                 float lw = hudPromptStyle.CalcSize(new GUIContent(promptLeft)).x;
@@ -2159,7 +2510,7 @@ Vector3 PickSpawnCell()
                 float plateW = totalW + 36f * s;
                 float plateH = keyD + 34f * s;
                 float plateX = (sw - totalW) * 0.5f - 18f * s;
-                float plateY = bh * 0.63f;
+                float plateY = doorFocus ? bh * 0.72f : bh * 0.63f;
 
                 HudBox(new Rect(plateX, plateY, plateW, plateH), 13f * s,
                     new Color(0.12f, 0.06f, 0.02f, 0.64f), new Color(1f, 0.58f, 0.16f, 0.6f * pulse), Mathf.Max(1f, 1.3f * s), true);
@@ -2170,7 +2521,7 @@ Vector3 PickSpawnCell()
 
                 Rect keyRect = new Rect(tx + lw + gap, ty, keyD, keyD);
                 HudBox(keyRect, 8f * s, new Color(0.74f, 0.36f, 0.06f, 0.94f), new Color(1f, 0.86f, 0.55f, 0.95f * pulse), Mathf.Max(1f, 1.6f * s), false);
-                HudText(keyRect, "F", hudKeyCapStyle, Color.white);
+                HudText(keyRect, doorFocus ? "E" : "F", hudKeyCapStyle, Color.white);
                 HudTextEx(new Rect(keyRect.xMax + gap, ty, rw, keyD), promptRight, hudPromptStyle, new Color(1f, 0.97f, 1f), true);
 
                 float holdK = Mathf.Clamp01(trapHoldTimer / Mathf.Max(0.01f, trapArmHoldSeconds));
@@ -2178,16 +2529,49 @@ Vector3 PickSpawnCell()
             }
             else if (trapNear.State == MazeTrap.TrapState.Armed)
             {
-                HudTextEx(new Rect(0f, bh * 0.63f, sw, 30f * s),
+                HudTextEx(new Rect(0f, doorFocus ? bh * 0.72f : bh * 0.63f, sw, 30f * s),
                     "陷阱已激活 · 追猎者踩中会定身 " + trapRootSeconds.ToString("0.#") + " 秒",
                     hudCenterStyle, new Color(1f, 0.68f, 0.28f), true);
             }
             else
             {
-                HudTextEx(new Rect(0f, bh * 0.63f, sw, 30f * s),
+                HudTextEx(new Rect(0f, doorFocus ? bh * 0.72f : bh * 0.63f, sw, 30f * s),
                     "陷阱复位中 " + trapNear.RecoverLeft.ToString("0.0") + " 秒",
                     hudCenterStyle, new Color(0.88f, 0.5f, 0.42f), true);
             }
+        }
+
+        // —— 门交互提示 ——
+        if (IsPlaying && doorFocus && doorNear != null)
+        {
+            float pulse = 0.85f + 0.15f * Mathf.Sin(Time.time * 6.2f);
+            string promptLeft = "轻按";
+            string promptRight = doorNear.IsOpenTarget ? "关门" : "开门";
+            float keyD = 38f * s;
+            float gap = 12f * s;
+            float lw = hudPromptStyle.CalcSize(new GUIContent(promptLeft)).x;
+            float rw = hudPromptStyle.CalcSize(new GUIContent(promptRight)).x;
+            float totalW = lw + gap + keyD + gap + rw;
+            float plateW = totalW + 36f * s;
+            float plateH = keyD + 34f * s;
+            float plateX = (sw - totalW) * 0.5f - 18f * s;
+            float plateY = bh * 0.63f;
+
+            HudBox(new Rect(plateX, plateY, plateW, plateH), 13f * s,
+                new Color(0.02f, 0.09f, 0.11f, 0.66f), new Color(0.35f, 0.88f, 1f, 0.6f * pulse), Mathf.Max(1f, 1.3f * s), true);
+
+            float tx = (sw - totalW) * 0.5f;
+            float ty = plateY + 9f * s;
+            HudTextEx(new Rect(tx, ty, lw, keyD), promptLeft, hudPromptStyle, new Color(1f, 0.97f, 1f), true);
+
+            Rect keyRect = new Rect(tx + lw + gap, ty, keyD, keyD);
+            HudBox(keyRect, 8f * s, new Color(0.05f, 0.5f, 0.58f, 0.94f), new Color(0.62f, 1f, 1f, 0.95f * pulse), Mathf.Max(1f, 1.6f * s), false);
+            HudText(keyRect, "F", hudKeyCapStyle, Color.white);
+            HudTextEx(new Rect(keyRect.xMax + gap, ty, rw, keyD), promptRight, hudPromptStyle, new Color(1f, 0.97f, 1f), true);
+
+            if (!doorNear.IsOpenTarget && trapNear == null)
+                HudTextEx(new Rect(0f, plateY + plateH + 4f * s, sw, 24f * s),
+                    "它靠近时会撞开", hudCenterStyle, new Color(0.55f, 0.9f, 1f), true);
         }
     }
 
