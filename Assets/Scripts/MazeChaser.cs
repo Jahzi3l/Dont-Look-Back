@@ -17,9 +17,9 @@ public class MazeChaser : MonoBehaviour
     public float baseY = 0.9f;
 
     // ---------- 感知 / 记忆 ----------
-    public float rememberSeconds = 3f;
-    public float hearSprintRadius = 16f;
-    public float hearWalkRadius = 6f;
+    public float rememberSeconds = 4.5f;
+    public float hearSprintRadius = 18f;
+    public float hearWalkRadius = 8f;
     /// <summary>时间加压倍率，由 GameManager 每帧写入。</summary>
     public float SpeedScale = 1f;
     public bool SeesPlayer { get; private set; }
@@ -269,7 +269,7 @@ public class MazeChaser : MonoBehaviour
         snareGo.SetActive(false);
 
         // 锥形视野（纯视觉；追猎者实际仍靠流场寻路，不依赖这个锥）
-        vision = VisionCone.Attach(gameObject, 30f, 11f, new Color(1f, 0.45f, 0.16f), 1.9f);
+        vision = VisionCone.Attach(gameObject, 34f, 14f, new Color(1f, 0.45f, 0.16f), 1.9f);
     }
 
     static Shader UnlitShader()
@@ -558,6 +558,19 @@ void FollowPath(float dt, float speedScale, float turnLimit)
             else fieldTarget = PickWanderCell(transform.position, 8, 18);
             wanderClock = 0f;
         }
+    }
+
+    /// <summary>听到陷阱上膛之类的响声：把记忆点挪过去查一下。</summary>
+    public void HearNoise(Vector3 pos, float memorySeconds)
+    {
+        if (IsStunned || IsSnared) return;
+        if (memorySeconds <= 0f) return;
+        lastKnown = new Vector3(pos.x, 0.9f, pos.z);
+        fieldTarget = lastKnown;
+        memoryTimer = Mathf.Max(memoryTimer, memorySeconds);
+        lostTimer = 0f;
+        wanderClock = 0f;
+        if (vision != null) vision.SetDim(false);
     }
 
     bool CanHearTarget()

@@ -9,7 +9,7 @@ public class MazeGameManager : MonoBehaviour
     public Transform exitMarker;
     public Material coinMaterial;
 
-    public float startTime = 120f;
+    public float startTime = 150f;
     public float coinBonus = 10f;
     public float coinStaminaRestore = 40f;
     public int coinCount = 30;
@@ -21,36 +21,30 @@ public class MazeGameManager : MonoBehaviour
     public float spawnMinFrac = 0.35f;
     
     [Header("出口")]
-    public float exitPathMin = 45f;
-    public float exitPathMax = 70f;
+    public float exitPathMin = 55f;
+    public float exitPathMax = 85f;
     public float exitRepeatMinDist = 14f;
 public float spawnMaxFrac = 0.85f;
 
     [Header("地图结构")]
-    public int loopDoorCount = 40;
+    public int loopDoorCount = 26;
     public float loopDoorMinSpacing = 4f;
 
     public int playerHearts = 3;
     [Tooltip("每局生成的追猎者数量")]
     public int chaserCount = 1;
-    public float chaserSpeed = 7.5f;
+    public float chaserSpeed = 7.8f;
     public float chaserHitRadius = 1.15f;
     public float chaserStunSeconds = 2f;
     public float hurtInvuln = 0.8f;
     public float knockbackDistance = 2f;
     public float chaserSpawnMinPlayerDist = 24f;
     public float chaserSpawnMinChaserDist = 16f;
-    [Header("传送门")]
-    public float portalRadius = 1.6f;
-    public float portalCooldown = 1.1f;
-    public float portalMinTravel = 14f;
-    public float portalSafeFromChaser = 10f;
-    public int portalCount = 3;
-    public float portalMinSpacing = 15f;
-
     [Header("陷阱")]
     [Tooltip("每局生成的陷阱数量")]
-    public int trapCount = 5;
+    public int trapCount = 4;
+    [Tooltip("激活陷阱的响声半径：这个范围内的追猎者会循声过来查看")]
+    public float trapArmNoiseRadius = 12f;
     [Tooltip("长按 F 激活所需的秒数")]
     public float trapArmHoldSeconds = 1.2f;
     [Tooltip("追猎者踩中后定身的秒数")]
@@ -62,7 +56,7 @@ public float spawnMaxFrac = 0.85f;
     [Tooltip("玩家可以交互的半径")]
     public float trapInteractRadius = 2.2f;
     [Tooltip("陷阱之间的最小间距")]
-    public float trapMinSpacing = 6f;
+    public float trapMinSpacing = 14f;
 
     [Header("逃生者技能")]
     [Tooltip("吃满几枚金币填满能量槽")]
@@ -120,7 +114,7 @@ public float spawnMaxFrac = 0.85f;
     private int braidedDeadEnds;
     private Vector3 lastExitPos = new Vector3(-999f, 0f, -999f);
 
-    class PortalFx
+    class FxRig
     {
         public Transform root;
         public Transform glow;
@@ -133,14 +127,7 @@ public float spawnMaxFrac = 0.85f;
         public float phase;
     }
 
-    Transform portalRoot;
-    readonly List<Vector3> portalPositions = new List<Vector3>();
-    readonly List<PortalFx> portalFx = new List<PortalFx>();
-    PortalFx exitFx;
-    float portalCooldownTimer;
-    float portalFlash;
-    float portalFxTimer;
-    bool portalInRange;
+    FxRig exitFx;
 
     Transform trapRoot;
     readonly List<MazeTrap> traps = new List<MazeTrap>();
@@ -224,12 +211,7 @@ void StartNewGame()
         else if (player != null) MazeChaser.RebuildField(player.transform.position);
 
         RebuildCoins();
-        EnsurePortals();
         BuildTraps();
-        portalCooldownTimer = 0.6f;
-        portalFlash = 0f;
-        portalFxTimer = 0f;
-        portalInRange = false;
 
         SetPlayerTint(Color.white, 0f);
     }
@@ -435,7 +417,7 @@ Vector3 PickSpawnCell()
 
         Color green = new Color(0.6f, 1f, 0.66f);
 
-        PortalFx fx = new PortalFx();
+        FxRig fx = new FxRig();
         fx.root = root.transform;
         fx.color = green;
         fx.phase = 0f;
@@ -559,7 +541,7 @@ Vector3 PickSpawnCell()
         return go.transform;
     }
 
-    void AnimateRig(PortalFx fx, float t, float glowD, float orbR, float pulsePeriod, float pulseAlpha)
+    void AnimateRig(FxRig fx, float t, float glowD, float orbR, float pulsePeriod, float pulseAlpha)
     {
         Color color = fx.color;
         if (fx.glow != null)
@@ -861,122 +843,6 @@ Vector3 PickSpawnCell()
         }
     }
 
-    // ===== 随机传送门 =====
-    void EnsurePortals()
-    {
-        if (portalRoot == null)
-        {
-            BuildPortals();
-            return;
-        }
-        for (int i = 0; i < portalPositions.Count; i++)
-        {
-            if (Vector3.Distance(portalPositions[i], exitPos) < 8f)
-            {
-                BuildPortals();
-                return;
-            }
-            if (player != null && Vector3.Distance(portalPositions[i], player.transform.position) < 7f)
-            {
-                BuildPortals();
-                return;
-            }
-        }
-    }
-
-    void BuildPortals()
-    {
-        if (portalRoot != null) Destroy(portalRoot.gameObject);
-        portalPositions.Clear();
-        portalFx.Clear();
-
-        GameObject root = new GameObject("Portals");
-        root.transform.SetParent(transform, false);
-        portalRoot = root.transform;
-
-        bool[,] open = MazeChaser.OpenGrid;
-        Vector3 spawnPos = player != null ? player.transform.position : startPos;
-
-        List<int> pool = new List<int>();
-        for (int x = 1; x < gridW - 1; x++)
-        {
-            for (int y = 1; y < gridH - 1; y++)
-            {
-                if (!open[x, y]) continue;
-                Vector3 c = CellCenter(x, y);
-                if (Vector3.Distance(c, exitPos) < 8f) continue;
-                if (Vector3.Distance(c, spawnPos) < 10f) continue;
-                pool.Add(x * gridH + y);
-            }
-        }
-        Shuffle(pool);
-
-        int want = Mathf.Max(1, portalCount);
-        float[] relax = { 1f, 0.7f, 0.45f, 0.3f };
-        for (int ri = 0; ri < relax.Length && portalPositions.Count < want; ri++)
-        {
-            float sep = portalMinSpacing * relax[ri];
-            for (int i = 0; i < pool.Count && portalPositions.Count < want; i++)
-            {
-                int id = pool[i];
-                int x = id / gridH;
-                int y = id % gridH;
-                Vector3 c = CellCenter(x, y);
-
-                bool ok = true;
-                for (int k = 0; k < portalPositions.Count; k++)
-                {
-                    if (Vector3.Distance(portalPositions[k], c) < sep) { ok = false; break; }
-                }
-                if (!ok) continue;
-
-                Vector3 pos = new Vector3(c.x, 0.06f, c.z);
-                Vector3 inward = new Vector3(gridW * cell * 0.5f - c.x, 0f, gridH * cell * 0.5f - c.z);
-                if (inward.sqrMagnitude < 0.01f) inward = Vector3.forward;
-                portalPositions.Add(pos);
-                PortalFx fx = MakePortalVisual(root.transform, pos, inward.normalized, portalPositions.Count - 1);
-                portalFx.Add(fx);
-            }
-        }
-    }
-
-    PortalFx MakePortalVisual(Transform parent, Vector3 pos, Vector3 inward, int idx)
-    {
-        PortalFx fx = new PortalFx();
-
-        GameObject go = new GameObject("Portal_" + idx);
-        go.transform.SetParent(parent, false);
-        go.transform.position = pos;
-        fx.root = go.transform;
-
-        // 蓝紫色域，和出口的淡绿明确分开
-        float mix = portalPositions.Count <= 1 ? 0f : (float)idx / (portalPositions.Count - 1);
-        Color main = Color.Lerp(new Color(0.6f, 0.44f, 1f), new Color(0.48f, 0.36f, 0.98f), mix * 0.5f);
-        fx.phase = idx * 1.9f;
-
-        fx.color = main;
-        fx.glow = MakeGroundGlow("PortalGlow", go.transform, 3.4f, main, 0.45f).transform;
-        fx.ring = MakeGuideRing(go.transform, new Vector3(0f, 0.2f, 0f), 1.2f, main, 0.1f, 56);
-        fx.ring2 = MakeArcRing(go.transform, new Vector3(0f, 0.21f, 0f), 0.86f, main, 0.06f, 44);
-        fx.pulse = MakePulseRing(go.transform, main, 0.45f).GetComponent<LineRenderer>();
-        fx.orbs = new Transform[6];
-        for (int i = 0; i < fx.orbs.Length; i++) fx.orbs[i] = MakeOrb(go.transform, main, 0.14f, "PortalOrb" + i);
-        fx.motes = new Transform[5];
-        for (int i = 0; i < fx.motes.Length; i++) fx.motes[i] = MakeOrb(go.transform, main, 0.1f, "PortalMote" + i);
-
-        GameObject lampGo = new GameObject("PortalLight");
-        lampGo.transform.SetParent(go.transform, false);
-        lampGo.transform.localPosition = new Vector3(0f, 0.5f, 0f);
-        Light lamp = lampGo.AddComponent<Light>();
-        lamp.type = LightType.Point;
-        lamp.color = main;
-        lamp.range = 6f;
-        lamp.intensity = 0.75f;
-        lamp.shadows = LightShadows.None;
-
-        return fx;
-    }
-
     Material MakeGlowMaterial(Color baseColor, Color emission)
     {
         return MakeGlowMaterial(baseColor, emission, baseColor.a);
@@ -1005,105 +871,9 @@ Vector3 PickSpawnCell()
         return m;
     }
 
-    void AnimatePortals()
-    {
-        if (portalFx.Count == 0) return;
-        float t = Time.time;
-        for (int i = 0; i < portalFx.Count; i++)
-        {
-            PortalFx fx = portalFx[i];
-            if (fx == null || fx.root == null) continue;
-            AnimateRig(fx, t, 3.4f, 1.12f, 2.3f, 0.5f);
-        }
-    }
-
-    void CheckPortals()
-    {
-        portalInRange = false;
-        if (!IsPlaying || player == null || portalPositions.Count == 0) return;
-
-        Vector3 pp = player.transform.position;
-        if (Mathf.Abs(pp.y - 0.1f) > 3.5f) return;
-
-        bool inRange = false;
-        for (int i = 0; i < portalPositions.Count; i++)
-        {
-            Vector3 pc = portalPositions[i];
-            float dx = pc.x - pp.x;
-            float dz = pc.z - pp.z;
-            if (dx * dx + dz * dz <= portalRadius * portalRadius) { inRange = true; break; }
-        }
-        portalInRange = inRange;
-
-        if (!inRange) return;
-        if (portalCooldownTimer > 0f) return;
-        if (Input.GetKeyDown(KeyCode.F)) TeleportPlayer(pp);
-    }
-
-    void TeleportPlayer(Vector3 from)
-    {
-        if (player == null) return;
-
-        Vector3 dest = PickPortalDestination(from);
-        CharacterController cc = player.GetComponent<CharacterController>();
-        if (cc != null) cc.enabled = false;
-        player.transform.position = dest;
-        if (cc != null) cc.enabled = true;
-
-        portalCooldownTimer = portalCooldown;
-        portalFlash = 0.65f;
-        portalFxTimer = 1.2f;
-        invulnTimer = Mathf.Max(invulnTimer, 0.7f);
-        player.TriggerShake(0.4f, 0.22f);
-        MazeChaser.RebuildField(dest);
-    }
-
-    Vector3 PickPortalDestination(Vector3 from)
-    {
-        bool[,] open = MazeChaser.OpenGrid;
-        int gw = open.GetLength(0);
-        int gh = open.GetLength(1);
-        List<Vector3> pool = new List<Vector3>();
-
-        for (int x = 1; x < gw - 1; x++)
-        {
-            for (int y = 1; y < gh - 1; y++)
-            {
-                if (!open[x, y]) continue;
-                Vector3 c = CellCenter(x, y);
-                if (Vector3.Distance(c, from) < portalMinTravel) continue;
-                if (exitMarker != null && Vector3.Distance(c, exitPos) < 5f) continue;
-
-                bool nearChaser = false;
-                for (int i = 0; i < chasers.Count; i++)
-                {
-                    MazeChaser mc = chasers[i];
-                    if (mc == null) continue;
-                    if (Vector3.Distance(mc.transform.position, c) < portalSafeFromChaser) { nearChaser = true; break; }
-                }
-                if (nearChaser) continue;
-
-                pool.Add(c);
-            }
-        }
-
-        if (pool.Count == 0) pool.Add(PickRandomSpawn());
-        return pool[Random.Range(0, pool.Count)];
-    }
-
     // ===================== 陷阱 =====================
-    // 每局重新铺一遍：随机开格、避开出口/出生点/传送门，间距不够时逐级放宽。
-    static void ShuffleIds(List<int> ids)
-    {
-        for (int i = ids.Count - 1; i > 0; i--)
-        {
-            int j = Random.Range(0, i + 1);
-            int tmp = ids[i];
-            ids[i] = ids[j];
-            ids[j] = tmp;
-        }
-    }
-
+    // 每局重新铺一遍：沿出生点→出口的主路线等距埋点，不堆在没人走的角落。
+    // 陷阱是“提前埋、引它踩”的伏笔，不该堆在没人走的角落。
     void BuildTraps()
     {
         if (trapRoot != null) Destroy(trapRoot.gameObject);
@@ -1119,57 +889,92 @@ Vector3 PickSpawnCell()
 
         bool[,] open = MazeChaser.OpenGrid;
         Vector3 spawnPos = player != null ? player.transform.position : startPos;
-        // 陷阱优先铺在“走廊格”（恰好两个开口）：追猎者被墙夹着走，踩中的概率最高。
-        List<int> pool = new List<int>();
-        List<int> spill = new List<int>();
+        int sx = Mathf.Clamp(Mathf.RoundToInt((spawnPos.x - cell * 0.5f) / cell), 0, gridW - 1);
+        int sy = Mathf.Clamp(Mathf.RoundToInt((spawnPos.z - cell * 0.5f) / cell), 0, gridH - 1);
+        int[,] fromSpawn = BuildDistanceFrom(sx, sy);
+        int routeLen = (exitDistField != null && exitDistField[sx, sy] >= 0) ? exitDistField[sx, sy] : -1;
+        int ex = Mathf.Clamp(Mathf.RoundToInt((exitPos.x - cell * 0.5f) / cell), 0, gridW - 1);
+        int ey = Mathf.Clamp(Mathf.RoundToInt((exitPos.z - cell * 0.5f) / cell), 0, gridH - 1);
+        int want = Mathf.Max(1, trapCount);
+
+        // 先排除出生点/出口附近，再在全图用“最远点采样”铺开：
+        // 每座新陷阱都尽量远离已有陷阱，这样整张图都有覆盖，而不是沿主路线排队。
+        // Spread traps over the whole map: exclude the spawn/exit neighbourhood,
+        // then pick at most one trap per quadrant so they cannot all pile up near spawn.
+        List<Vector2Int> cand = new List<Vector2Int>();
         for (int x = 1; x < gridW - 1; x++)
         {
             for (int y = 1; y < gridH - 1; y++)
             {
                 if (!open[x, y]) continue;
-                Vector3 c = CellCenter(x, y);
-                if (Vector3.Distance(c, exitPos) < 7f) continue;
-                if (Vector3.Distance(c, spawnPos) < 6f) continue;
-
-                bool nearPortal = false;
-                for (int p = 0; p < portalPositions.Count; p++)
-                {
-                    if (Vector3.Distance(c, portalPositions[p]) < 5f) { nearPortal = true; break; }
-                }
-                if (nearPortal) continue;
-
-                int openNb = (open[x - 1, y] ? 1 : 0) + (open[x + 1, y] ? 1 : 0)
-                           + (open[x, y - 1] ? 1 : 0) + (open[x, y + 1] ? 1 : 0);
-                if (openNb == 2) pool.Add(x * gridH + y);
-                else spill.Add(x * gridH + y);
+                if (fromSpawn[x, y] < 0) continue;
+                Vector3 p = CellCenter(x, y);
+                if (Vector3.Distance(p, spawnPos) < 12f) continue;
+                if (Vector3.Distance(p, exitPos) < 10f) continue;
+                cand.Add(new Vector2Int(x, y));
             }
         }
-
-        ShuffleIds(pool);
-        ShuffleIds(spill);
-        pool.AddRange(spill);
-
-        int want = Mathf.Max(1, trapCount);
-        float[] relax = new float[] { 1f, 0.75f, 0.55f, 0.35f };
-        for (int pass = 0; pass < relax.Length && traps.Count < want; pass++)
+        if (cand.Count == 0)
         {
-            float minSep = trapMinSpacing * relax[pass];
-            for (int i = 0; i < pool.Count && traps.Count < want; i++)
+            for (int x = 1; x < gridW - 1; x++)
+                for (int y = 1; y < gridH - 1; y++)
+                    if (open[x, y]) cand.Add(new Vector2Int(x, y));
+        }
+
+        List<Vector2Int> picked = new List<Vector2Int>();
+        int sectors = Mathf.Min(want, 4);
+        float minGap = Mathf.Min(trapMinSpacing, 12f);
+        int halfX = gridW / 2;
+        int halfY = gridH / 2;
+        for (int q = 0; q < sectors; q++)
+        {
+            int x0 = (q % 2 == 0) ? 1 : halfX;
+            int x1 = (q % 2 == 0) ? halfX : gridW - 1;
+            int y0 = (q < 2) ? 1 : halfY;
+            int y1 = (q < 2) ? halfY : gridH - 1;
+            Vector2Int best = Vector2Int.zero;
+            float bestScore = float.MinValue;
+            bool found = false;
+
+            for (int i = 0; i < cand.Count; i++)
             {
-                int id = pool[i];
-                Vector3 c = CellCenter(id / gridH, id % gridH);
+                int cx = cand[i].x, cy = cand[i].y;
+                if (cx < x0 || cx >= x1 || cy < y0 || cy >= y1) continue;
 
-                bool ok = true;
-                for (int k = 0; k < traps.Count; k++)
-                {
-                    if (traps[k] == null) continue;
-                    if (Vector3.Distance(traps[k].Pos, c) < minSep) { ok = false; break; }
-                }
-                if (!ok) continue;
+                int nb = 0;
+                if (open[cx + 1, cy]) nb++;
+                if (open[cx - 1, cy]) nb++;
+                if (open[cx, cy + 1]) nb++;
+                if (open[cx, cy - 1]) nb++;
+                if (nb < 2) continue;
 
-                traps.Add(MazeTrap.Create(root.transform, c, traps.Count));
+                float nearestTrap = float.MaxValue;
+                for (int k = 0; k < picked.Count; k++)
+                    nearestTrap = Mathf.Min(nearestTrap, Vector3.Distance(CellCenter(cx, cy), CellCenter(picked[k].x, picked[k].y)));
+                if (picked.Count > 0 && nearestTrap < minGap) continue;
+
+                float score = picked.Count == 0
+                    ? Vector3.Distance(CellCenter(cx, cy), spawnPos)
+                    : nearestTrap;
+                score += Random.Range(0f, 1.5f);
+                if (score > bestScore) { bestScore = score; best = new Vector2Int(cx, cy); found = true; }
+            }
+
+            if (!found) continue;
+            picked.Add(best);
+            traps.Add(MazeTrap.Create(root.transform, CellCenter(best.x, best.y), traps.Count));
+        }
+        float minPair = -1f;
+        for (int i = 0; i < traps.Count; i++)
+        {
+            for (int j = i + 1; j < traps.Count; j++)
+            {
+                float d = Vector3.Distance(traps[i].Pos, traps[j].Pos);
+                if (minPair < 0f || d < minPair) minPair = d;
             }
         }
+        Debug.Log(string.Format("[Maze] 陷阱 {0} 座 · 全图分区 · 最近两座 {1:F1} 米 · 主路线 {2} 格",
+            traps.Count, minPair, Mathf.Max(0, routeLen)));
     }
 
     void UpdateTraps()
@@ -1200,8 +1005,8 @@ Vector3 PickSpawnCell()
             }
         }
 
-        // 长按 F 激活（站在传送门上时让传送门优先）
-        bool canArm = trapNear != null && trapNear.State == MazeTrap.TrapState.Inactive && !portalInRange;
+        // 长按 F 激活。上膛会发出响声，附近的追猎者会循声过来——这是这套陷阱的代价。
+        bool canArm = trapNear != null && trapNear.State == MazeTrap.TrapState.Inactive;
         bool holdF = Input.GetKey(KeyCode.F) || Input.GetKey(KeyCode.E);
         if (canArm)
         {
@@ -1213,7 +1018,8 @@ Vector3 PickSpawnCell()
                     trapNear.Arm();
                     if (player != null) player.TrapArmSnap();
                     trapHoldTimer = 0f;
-                    ShowSkillToast("陷阱已激活 · 追猎者踩中会定身 " + trapRootSeconds.ToString("0.#") + " 秒", 1.6f);
+                    ArmTrapNoise(trapNear.Pos);
+                    ShowSkillToast("陷阱已激活 · 定身 " + trapRootSeconds.ToString("0.#") + " 秒；响声会引来附近的它", 1.9f);
                     Debug.Log("[Trap] armed " + trapNear.name);
                 }
             }
@@ -1230,13 +1036,28 @@ Vector3 PickSpawnCell()
         {
             trapHoldTimer = 0f;
             if (Input.GetKeyDown(KeyCode.F))
-                Debug.Log("[Trap] F down but canArm=false near=" + (trapNear == null ? "null" : trapNear.State.ToString()) + " portalInRange=" + portalInRange);
+                Debug.Log("[Trap] F down but canArm=false near=" + (trapNear == null ? "null" : trapNear.State.ToString()));
         }
 
         // 按住 F 蹲下去操作机关；一激活就起身，靠 TrapArmSnap 补拍一下按下去。
         if (player != null) player.SetTrapInteracting(canArm && holdF);
 
         CheckTrapTriggers();
+    }
+
+    // 上膛的金属声会顺着墙传出去：附近的追猎者先过来查看，给“什么时候埋”加一层代价。
+    void ArmTrapNoise(Vector3 pos)
+    {
+        if (chasers.Count == 0 || trapArmNoiseRadius <= 0f) return;
+        float r2 = trapArmNoiseRadius * trapArmNoiseRadius;
+        for (int i = 0; i < chasers.Count; i++)
+        {
+            MazeChaser ch = chasers[i];
+            if (ch == null) continue;
+            float dx = ch.transform.position.x - pos.x;
+            float dz = ch.transform.position.z - pos.z;
+            if (dx * dx + dz * dz <= r2) ch.HearNoise(pos, 1.8f);
+        }
     }
 
     // 已激活的陷阱每座只锁一只追猎者、只触发一次，触发后进入复位倒计时。
@@ -1300,6 +1121,8 @@ Vector3 PickSpawnCell()
                 float minPlayer = chaserSpawnMinPlayerDist * relax[ri];
                 float minChaser = chaserSpawnMinChaserDist * relax[ri];
                 int start = Random.Range(0, pool.Count);
+                float bestScore = float.MinValue;
+                Vector3 bestPick = pick;
                 for (int i = 0; i < pool.Count; i++)
                 {
                     Vector3 cand = pool[(start + i) % pool.Count];
@@ -1311,10 +1134,18 @@ Vector3 PickSpawnCell()
                         if (Vector3.Distance(cand, chosen[k]) < minChaser) { bad = true; break; }
                     }
                     if (bad) continue;
-                    pick = cand;
-                    found = true;
-                    break;
+                    float score = chosen.Count > 0 ? float.MaxValue : Random.Range(0f, 1f);
+                    for (int k = 0; k < chosen.Count; k++)
+                        score = Mathf.Min(score, Vector3.Distance(cand, chosen[k]));
+                    score += Random.Range(0f, 3f);
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestPick = cand;
+                        found = true;
+                    }
                 }
+                if (found) pick = bestPick;
             }
             chosen.Add(pick);
             MazeChaser ch = MazeChaser.Spawn(chaserRoot, pick, player.transform, this);
@@ -1656,75 +1487,40 @@ Vector3 PickSpawnCell()
         return new Vector3(x * cell + cell * 0.5f, 0.9f, y * cell + cell * 0.5f);
     }
 
-    Vector3 PickRandomSpawn()
+    // 传送门移除后的坠落兜底：把玩家放回最近的可走格，别再靠传送门。
+    void RecoverPlayerFromFall()
     {
+        if (player == null) return;
         bool[,] open = MazeChaser.OpenGrid;
-
-        int ex = Mathf.Clamp(Mathf.RoundToInt((exitPos.x - cell * 0.5f) / cell), 0, gridW - 1);
-        int ey = Mathf.Clamp(Mathf.RoundToInt((exitPos.z - cell * 0.5f) / cell), 0, gridH - 1);
-        if (!open[ex, ey])
+        Vector3 p = player.transform.position;
+        int cx = Mathf.Clamp(Mathf.RoundToInt((p.x - cell * 0.5f) / cell), 0, gridW - 1);
+        int cy = Mathf.Clamp(Mathf.RoundToInt((p.z - cell * 0.5f) / cell), 0, gridH - 1);
+        Vector3 dest = CellCenter(cx, cy);
+        bool found = open[cx, cy];
+        for (int r = 1; r <= 8 && !found; r++)
         {
-            for (int r = 1; r < 5 && !open[ex, ey]; r++)
+            for (int dx = -r; dx <= r && !found; dx++)
             {
-                for (int dx = -r; dx <= r && !open[ex, ey]; dx++)
+                for (int dy = -r; dy <= r && !found; dy++)
                 {
-                    for (int dy = -r; dy <= r && !open[ex, ey]; dy++)
-                    {
-                        int nx = ex + dx;
-                        int ny = ey + dy;
-                        if (nx < 0 || ny < 0 || nx >= gridW || ny >= gridH) continue;
-                        if (open[nx, ny]) { ex = nx; ey = ny; }
-                    }
+                    int nx = cx + dx;
+                    int ny = cy + dy;
+                    if (nx < 1 || ny < 1 || nx >= gridW - 1 || ny >= gridH - 1) continue;
+                    if (!open[nx, ny]) continue;
+                    dest = CellCenter(nx, ny);
+                    found = true;
                 }
             }
         }
+        if (!found) dest = startPos;
 
-        int[,] dist = new int[gridW, gridH];
-        for (int x = 0; x < gridW; x++)
-            for (int y = 0; y < gridH; y++) dist[x, y] = -1;
-
-        Queue<int> q = new Queue<int>();
-        dist[ex, ey] = 0;
-        q.Enqueue(ex * gridH + ey);
-        int[] dxs = new int[] { 1, -1, 0, 0 };
-        int[] dys = new int[] { 0, 0, 1, -1 };
-        int maxDist = 0;
-        while (q.Count > 0)
-        {
-            int id = q.Dequeue();
-            int cx = id / gridH;
-            int cy = id % gridH;
-            for (int i = 0; i < 4; i++)
-            {
-                int nx = cx + dxs[i];
-                int ny = cy + dys[i];
-                if (nx < 0 || ny < 0 || nx >= gridW || ny >= gridH) continue;
-                if (!open[nx, ny]) continue;
-                if (dist[nx, ny] >= 0) continue;
-                dist[nx, ny] = dist[cx, cy] + 1;
-                if (dist[nx, ny] > maxDist) maxDist = dist[nx, ny];
-                q.Enqueue(nx * gridH + ny);
-            }
-        }
-
-        int lo = Mathf.FloorToInt(maxDist * spawnMinFrac);
-        int hi = Mathf.CeilToInt(maxDist * spawnMaxFrac);
-        List<int> pool = new List<int>();
-        List<int> all = new List<int>();
-        for (int x = 0; x < gridW; x++)
-        {
-            for (int y = 0; y < gridH; y++)
-            {
-                if (dist[x, y] < 0) continue;
-                all.Add(x * gridH + y);
-                if (dist[x, y] >= lo && dist[x, y] <= hi) pool.Add(x * gridH + y);
-            }
-        }
-        if (pool.Count == 0) pool = all;
-        if (pool.Count == 0) return startPos;
-
-        int pick = pool[Random.Range(0, pool.Count)];
-        return CellCenter(pick / gridH, pick % gridH);
+        CharacterController cc = player.GetComponent<CharacterController>();
+        if (cc != null) cc.enabled = false;
+        player.transform.position = dest;
+        if (cc != null) cc.enabled = true;
+        invulnTimer = Mathf.Max(invulnTimer, 0.8f);
+        player.TriggerShake(0.3f, 0.15f);
+        MazeChaser.RebuildField(dest);
     }
 
     void Update()
@@ -1738,7 +1534,6 @@ Vector3 PickSpawnCell()
         UpdatePhaseState();
         UpdatePlayerTint();
         AnimateExitFx();
-        AnimatePortals();
 
         if (Input.GetKeyDown(KeyCode.R))
         {
@@ -1757,16 +1552,11 @@ Vector3 PickSpawnCell()
         if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)) TryUseSkill(2);
         if (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3)) TryUseSkill(3);
 
-        if (portalCooldownTimer > 0f) portalCooldownTimer -= Time.deltaTime;
-        if (portalFlash > 0f) portalFlash -= Time.deltaTime;
-        if (portalFxTimer > 0f) portalFxTimer -= Time.deltaTime;
-        if (player == null || !player.IsPhasing) CheckPortals();
-        else portalInRange = false;
         UpdateTraps();
 
         if (player != null && player.transform.position.y < -3f)
         {
-            TeleportPlayer(player.transform.position);
+            RecoverPlayerFromFall();
             return;
         }
 
@@ -2188,11 +1978,14 @@ Vector3 PickSpawnCell()
         HudTextEx(new Rect(coinIcon.xMax + 9f * s, 91f * s, 60f * s, 36f * s), "金币", hudLabelStyle, new Color(0.90f, 0.93f, 0.96f, 0.88f), true);
         HudTextEx(new Rect(coinIcon.xMax + 56f * s, 86f * s, 110f * s, 44f * s), CoinsCollected.ToString(), hudValueStyle, new Color(1f, 0.94f, 0.82f), true);
 
-        // —— 右上：出口距离（时间下方，无底板） ——
-        string exitText = "出口 " + Mathf.RoundToInt(PathDistanceToExit()) + " 米";
-        float exitTextW = hudRightStyle.CalcSize(new GUIContent(exitText)).x;
-        Rect exitRect = new Rect(tRight - exitTextW, 88f * s, exitTextW, 32f * s);
-        HudTextEx(exitRect, exitText, hudRightStyle, new Color(0.52f, 0.93f, 0.72f), true);
+        // —— 右上：出口气息（只在接近时提示，不给精确距离） ——
+        if (IsPlaying && player != null && PathDistanceToExit() <= 12f)
+        {
+            string exitText = "出口就在附近";
+            float exitTextW = hudRightStyle.CalcSize(new GUIContent(exitText)).x;
+            Rect exitRect = new Rect(tRight - exitTextW, 88f * s, exitTextW, 32f * s);
+            HudTextEx(exitRect, exitText, hudRightStyle, new Color(0.52f, 0.93f, 0.72f), true);
+        }
 
         // —— 底部中央：体力 / 能量 / 技能（统一列宽，贴底） ——
         float bw = 368f * s;
@@ -2296,34 +2089,8 @@ Vector3 PickSpawnCell()
                 HudText(new Rect(0f, bh - 236f * s, sw, 26f * s), buffLine, hudCenterStyle, new Color(0.55f, 0.95f, 1f));
         }
 
-        // —— 传送门交互提示：站在门上按 F 跳跃 ——
-        if (IsPlaying && portalInRange && portalCooldownTimer <= 0f)
-        {
-            float pulse = 0.85f + 0.15f * Mathf.Sin(Time.time * 6f);
-            string promptLeft = "按";
-            string promptRight = "跳跃";
-            float keyD = 38f * s;
-            float gap = 12f * s;
-            float lw = hudPromptStyle.CalcSize(new GUIContent(promptLeft)).x;
-            float rw = hudPromptStyle.CalcSize(new GUIContent(promptRight)).x;
-            float totalW = lw + gap + keyD + gap + rw;
-            float plateW = totalW + 36f * s;
-            float plateH = keyD + 18f * s;
-            float plateX = (sw - totalW) * 0.5f - 18f * s;
-            float plateY = bh * 0.63f;
-            HudBox(new Rect(plateX, plateY, plateW, plateH), 13f * s,
-                new Color(0.05f, 0.03f, 0.10f, 0.6f), new Color(0.66f, 0.45f, 1f, 0.55f * pulse), Mathf.Max(1f, 1.3f * s), true);
-            float tx = (sw - totalW) * 0.5f;
-            float ty = plateY + 9f * s;
-            HudTextEx(new Rect(tx, ty, lw, keyD), promptLeft, hudPromptStyle, new Color(1f, 0.97f, 1f), true);
-            Rect keyRect = new Rect(tx + lw + gap, ty, keyD, keyD);
-            HudBox(keyRect, 8f * s, new Color(0.36f, 0.16f, 0.78f, 0.92f), new Color(0.88f, 0.76f, 1f, 0.95f * pulse), Mathf.Max(1f, 1.6f * s), false);
-            HudText(keyRect, "F", hudKeyCapStyle, Color.white);
-            HudTextEx(new Rect(keyRect.xMax + gap, ty, rw, keyD), promptRight, hudPromptStyle, new Color(1f, 0.97f, 1f), true);
-        }
-
         // —— 陷阱交互提示 / 状态 ——
-        if (IsPlaying && trapNear != null && !portalInRange)
+        if (IsPlaying && trapNear != null)
         {
             float pulse = 0.85f + 0.15f * Mathf.Sin(Time.time * 6.2f);
 
@@ -2415,21 +2182,6 @@ Vector3 PickSpawnCell()
             smallStyle.alignment = TextAnchor.MiddleCenter;
             smallStyle.normal.textColor = new Color(1f, 0.95f, 0.7f, Mathf.Clamp01(skillToast / 1.4f));
             GUI.Label(new Rect(0f, Screen.height * 0.68f, Screen.width, 30f), skillToastText, smallStyle);
-            smallStyle.alignment = TextAnchor.MiddleLeft;
-        }
-
-        if (portalFlash > 0f)
-        {
-            GUI.color = new Color(0.42f, 0.15f, 1f, Mathf.Clamp01(portalFlash / 0.65f) * 0.3f);
-            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), white);
-            GUI.color = Color.white;
-        }
-
-        if (portalFxTimer > 0f)
-        {
-            smallStyle.alignment = TextAnchor.MiddleCenter;
-            smallStyle.normal.textColor = new Color(0.75f, 0.6f, 1f, Mathf.Clamp01(portalFxTimer / 1.2f));
-            GUI.Label(new Rect(0f, Screen.height * 0.62f, Screen.width, 34f), "随机传送门 · 已传送到迷宫深处", smallStyle);
             smallStyle.alignment = TextAnchor.MiddleLeft;
         }
 

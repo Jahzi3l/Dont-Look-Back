@@ -3,7 +3,7 @@ using UnityEngine;
 /// <summary>
 /// 地面陷阱：未激活 → 长按 F 激活 → 追猎者踩中一次后失效 → 冷却结束回到未激活。
 /// 外观走「黑铁 + 猩红」的危险语言：双层尖刺、外圈锯刃、血眼核心、地面警戒环。
-/// 与出口（淡绿光晕）、传送门（蓝紫光晕）刻意拉开。
+/// 与出口（淡绿光晕）刻意拉开。
 /// </summary>
 [DisallowMultipleComponent]
 public class MazeTrap : MonoBehaviour

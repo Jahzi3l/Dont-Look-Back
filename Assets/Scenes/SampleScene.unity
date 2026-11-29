@@ -15190,7 +15190,7 @@ MonoBehaviour:
   player: {fileID: 1881756348}
   exitMarker: {fileID: 557311810}
   coinMaterial: {fileID: 2100000, guid: d0dfcfd0e971aa34f9fee384b40c6418, type: 2}
-  startTime: 120
+  startTime: 150
   coinBonus: 10
   coinStaminaRestore: 40
   coinCount: 30
@@ -15199,33 +15199,29 @@ MonoBehaviour:
   gridH: 33
   cell: 2
   spawnMinFrac: 0.35
-  exitPathMin: 45
-  exitPathMax: 70
+  exitPathMin: 55
+  exitPathMax: 85
   exitRepeatMinDist: 14
   spawnMaxFrac: 0.85
-  loopDoorCount: 40
+  loopDoorCount: 26
   loopDoorMinSpacing: 4
   playerHearts: 3
-  chaserSpeed: 7.5
+  chaserCount: 1
+  chaserSpeed: 7.8
   chaserHitRadius: 1.15
   chaserStunSeconds: 2
   hurtInvuln: 0.8
   knockbackDistance: 2
   chaserSpawnMinPlayerDist: 24
   chaserSpawnMinChaserDist: 16
-  portalRadius: 1.6
-  portalCooldown: 1.1
-  portalMinTravel: 14
-  portalSafeFromChaser: 10
-  portalCount: 3
-  portalMinSpacing: 15
-  trapCount: 5
+  trapCount: 4
+  trapArmNoiseRadius: 12
   trapArmHoldSeconds: 1.2
   trapRootSeconds: 3
   trapRecoverSeconds: 18
   trapTriggerRadius: 1.05
   trapInteractRadius: 2.2
-  trapMinSpacing: 6
+  trapMinSpacing: 14
   abilityCharges: 3
   skillStaminaLockSeconds: 6
   skillInvulnSeconds: 4
