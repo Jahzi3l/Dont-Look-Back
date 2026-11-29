@@ -29,6 +29,8 @@ public class MazeAudio : MonoBehaviour
     bool lub;
     float stepTimer;
     float playerStepTimer;
+    Vector3 lastChaserPos;
+    bool lastChaserPosInit;
 
     public static MazeAudio Attach(MazeGameManager g)
     {
@@ -139,26 +141,48 @@ public class MazeAudio : MonoBehaviour
         }
         stepLp.cutoffFrequency = Mathf.Lerp(stepLp.cutoffFrequency, targetCut, dt * 6f);
 
-        if (!chaser.IsStunned && !chaser.IsSnared)
+        // 追猎者脚步：用实际位移算速度，站着不动/原地挥砍时不响
+        float chaseSpd = 0f;
+        if (lastChaserPosInit)
+            chaseSpd = (b - lastChaserPos).magnitude / Mathf.Max(dt, 1e-4f);
+        lastChaserPos = b;
+        lastChaserPosInit = true;
+
+        if (!chaser.IsStunned && !chaser.IsSnared && chaseSpd > 0.8f)
         {
-            float stepGap = 0.46f * (7.5f / Mathf.Max(2f, chaser.moveSpeed * chaser.SpeedScale));
+            float stepGap = Mathf.Clamp(0.46f * (7.5f / chaseSpd), 0.24f, 0.9f);
             stepTimer -= dt;
             if (stepTimer <= 0f)
             {
-                stepTimer = Mathf.Max(0.2f, stepGap);
+                stepTimer = stepGap * Random.Range(0.93f, 1.07f);
                 float vol = Mathf.Clamp01(1f - dist / 28f);
-                if (vol > 0.02f) stepSrc.PlayOneShot(stepClip, 0.75f * vol);
+                if (vol > 0.02f) stepSrc.PlayOneShot(stepClip, 0.75f * vol * Random.Range(0.85f, 1.1f));
             }
         }
+        else
+        {
+            stepTimer = 0f;
+        }
 
-        // 玩家自己的脚步：走路很轻，冲刺很响
+        // 玩家自己的脚步：只有真的在走才响；间隔带一点随机，不然像节拍器
         MazePlayerController pc = playerT.GetComponent<MazePlayerController>();
         bool sprint = pc != null && pc.IsSprinting;
-        playerStepTimer -= dt;
-        if (playerStepTimer <= 0f)
+        CharacterController cc = playerT.GetComponent<CharacterController>();
+        float planar = cc != null ? new Vector2(cc.velocity.x, cc.velocity.z).magnitude : 0f;
+        if (planar < 0.5f)
         {
-            playerStepTimer = sprint ? 0.34f : 0.52f;
-            playerStepSrc.PlayOneShot(stepClip, sprint ? 0.18f : 0.07f);
+            playerStepTimer = 0f;
+        }
+        else
+        {
+            playerStepTimer -= dt;
+            if (playerStepTimer <= 0f)
+            {
+                float baseGap = sprint ? 0.34f : Mathf.Lerp(0.62f, 0.48f, Mathf.Clamp01(planar / 4.5f));
+                playerStepTimer = baseGap * Random.Range(0.94f, 1.06f);
+                float vol = sprint ? 0.18f : 0.07f;
+                playerStepSrc.PlayOneShot(stepClip, vol * Random.Range(0.85f, 1.15f));
+            }
         }
 
         droneSrc.pitch = 1f + 0.04f * threat;
