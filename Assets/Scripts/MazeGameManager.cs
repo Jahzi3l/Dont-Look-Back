@@ -13,6 +13,8 @@ public class MazeGameManager : MonoBehaviour
     public float startTime = 150f;
     public int coinCount = 18;
     public float coinPickupRadius = 0.9f;
+    [Tooltip("电池之间按走路距离算的最小间距（米），越大铺得越散")]
+    public float coinMinSpacing = 6f;
 
     public int gridW = 33;
     public int gridH = 33;
@@ -206,7 +208,7 @@ void StartNewGame()
         if (chasers.Count > 0) MazeChaser.RebuildField(chasers[0].FieldTarget);
         else if (player != null) MazeChaser.RebuildField(player.transform.position);
 
-        RebuildCoins();
+        RebuildCoins(spawn);
         BuildTraps();
 
         SetPlayerTint(Color.white, 0f);
@@ -1396,7 +1398,7 @@ Vector3 PickSpawnCell()
         if (skillToast > 0f) skillToast -= Time.deltaTime;
     }
 
-    void RebuildCoins()
+    void RebuildCoins(Vector3 spawnPos)
     {
         if (coinRoot != null) Destroy(coinRoot.gameObject);
         coins.Clear();
@@ -1405,72 +1407,121 @@ Vector3 PickSpawnCell()
         root.transform.SetParent(transform, false);
         coinRoot = root.transform;
 
-        int spawned = 0;
+        if (coinCount <= 0) return;
 
-        // 出生点 4~15 米内保底 3 枚，开局就有方向
-        for (int i = 0; i < 3; i++)
-            if (SpawnCoinInRect(1, gridW - 2, 1, gridH - 2, 4f, 15f)) spawned++;
+        bool[,] open = MazeChaser.OpenGrid;
+        int w = gridW;
+        int h = gridH;
 
-        // 四象限每块至少 5 枚，别全挤在一角
-        int midX = gridW / 2;
-        int midY = gridH / 2;
-        for (int q = 0; q < 4; q++)
+        int spawnX = 0, spawnY = 0;
+        MazeChaser.WorldToCell(spawnPos, out spawnX, out spawnY);
+
+        int exitX = 0, exitY = 0;
+        MazeChaser.WorldToCell(exitPos, out exitX, out exitY);
+
+        // 候选格：可走、别贴着出口、别踩在出生点上
+        List<int> candidates = new List<int>();
+        for (int x = 1; x < w - 1; x++)
         {
-            int x0 = (q % 2 == 0) ? 1 : midX;
-            int x1 = (q % 2 == 0) ? midX - 1 : gridW - 2;
-            int y0 = (q < 2) ? 1 : midY;
-            int y1 = (q < 2) ? midY - 1 : gridH - 2;
-            for (int i = 0; i < 3; i++)
-                if (SpawnCoinInRect(x0, x1, y0, y1, 4f, 999f)) spawned++;
+            for (int y = 1; y < h - 1; y++)
+            {
+                if (!open[x, y]) continue;
+                if (Mathf.Abs(x - exitX) + Mathf.Abs(y - exitY) < 4) continue;
+                if (Mathf.Abs(x - spawnX) + Mathf.Abs(y - spawnY) <= 1) continue;
+                candidates.Add(x * h + y);
+            }
+        }
+        if (candidates.Count == 0) return;
+
+        List<int> chosen = new List<int>();
+
+        // 开局只保底 1 枚在 4~10 米内：给个方向，不再在出生点旁边堆一簇
+        List<int> sources = new List<int>();
+        if (open[spawnX, spawnY]) sources.Add(spawnX * h + spawnY);
+        int[] fromSpawn = CoinBfs(open, w, h, sources);
+        List<int> opening = new List<int>();
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            int d = fromSpawn[candidates[i]];
+            if (d >= 2 && d <= 5) opening.Add(candidates[i]);
+        }
+        if (opening.Count > 0) chosen.Add(opening[Random.Range(0, opening.Count)]);
+        else chosen.Add(candidates[Random.Range(0, candidates.Count)]);
+
+        // 其余按“走路距离”做最远点采样：每轮挑离已放电池最远的那格，
+        // 电池会自然铺满整张迷宫，而不是全挤在一个角。
+        while (chosen.Count < coinCount)
+        {
+            int[] toChosen = CoinBfs(open, w, h, chosen);
+            int best = -1;
+            int bestD = -1;
+            int ties = 0;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                int c = candidates[i];
+                if (chosen.Contains(c)) continue;
+                int d = toChosen[c];
+                if (d < 0) continue;
+                if (d > bestD) { bestD = d; best = c; ties = 1; }
+                else if (d == bestD) { ties++; if (Random.Range(0, ties) == 0) best = c; }
+            }
+            if (best < 0) break;
+            if (bestD * cell < coinMinSpacing) break;
+            chosen.Add(best);
         }
 
-        // 余下的随机铺满
-        int guard = 0;
-        while (spawned < coinCount && guard < 600)
+        // 可走区被墙体隔成几块时可能铺不满，随机补齐
+        if (chosen.Count < coinCount)
         {
-            guard++;
-            if (SpawnCoinInRect(1, gridW - 2, 1, gridH - 2, 4f, 999f)) spawned++;
+            Shuffle(candidates);
+            for (int i = 0; i < candidates.Count && chosen.Count < coinCount; i++)
+                if (!chosen.Contains(candidates[i])) chosen.Add(candidates[i]);
+        }
+
+        for (int i = 0; i < chosen.Count; i++)
+        {
+            int id = chosen[i];
+            Vector3 p = CellCenter(id / h, id % h);
+            p.y = 0.75f;
+            SpawnCoinAt(p);
         }
     }
 
-    bool SpawnCoinInRect(int gx0, int gx1, int gy0, int gy1, float minSpawnDist, float maxSpawnDist)
+    // 多源 BFS：每个格子到 sources 的最少步数，走不到记 -1
+    int[] CoinBfs(bool[,] map, int w, int h, List<int> sources)
     {
-        if (coinRoot == null) return false;
+        int[] d = new int[w * h];
+        for (int i = 0; i < d.Length; i++) d[i] = -1;
+        if (sources == null || sources.Count == 0) return d;
 
-        gx0 = Mathf.Clamp(gx0, 1, gridW - 2);
-        gx1 = Mathf.Clamp(gx1, gx0, gridW - 2);
-        gy0 = Mathf.Clamp(gy0, 1, gridH - 2);
-        gy1 = Mathf.Clamp(gy1, gy0, gridH - 2);
-
-        for (int attempt = 0; attempt < 200; attempt++)
+        Queue<int> q = new Queue<int>();
+        for (int i = 0; i < sources.Count; i++)
         {
-            int gx = Random.Range(gx0, gx1 + 1);
-            int gy = Random.Range(gy0, gy1 + 1);
-            Vector3 pos = new Vector3(gx * cell + cell * 0.5f, 0.75f, gy * cell + cell * 0.5f);
-
-            Vector3 probe = new Vector3(pos.x, 1.15f, pos.z);
-            if (Physics.CheckSphere(probe, 0.5f)) continue;
-
-            if (player != null)
-            {
-                float d = Vector3.Distance(probe, player.transform.position + Vector3.up * 1.15f);
-                if (d < minSpawnDist || d > maxSpawnDist) continue;
-            }
-
-            if (exitMarker != null && Vector3.Distance(pos, exitPos) < 6f) continue;
-
-            bool tooClose = false;
-            for (int i = 0; i < coins.Count; i++)
-            {
-                if (coins[i] == null) continue;
-                if (Vector3.Distance(coins[i].position, pos) < 2.5f) { tooClose = true; break; }
-            }
-            if (tooClose) continue;
-
-            SpawnCoinAt(pos);
-            return true;
+            int s = sources[i];
+            if (s < 0 || s >= d.Length || d[s] >= 0) continue;
+            d[s] = 0;
+            q.Enqueue(s);
         }
-        return false;
+
+        while (q.Count > 0)
+        {
+            int id = q.Dequeue();
+            int cx = id / h;
+            int cy = id % h;
+            int nd = d[id] + 1;
+            for (int k = 0; k < 4; k++)
+            {
+                int nx = cx + (k == 0 ? 1 : k == 1 ? -1 : 0);
+                int ny = cy + (k == 2 ? 1 : k == 3 ? -1 : 0);
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                if (!map[nx, ny]) continue;
+                int nid = nx * h + ny;
+                if (d[nid] >= 0) continue;
+                d[nid] = nd;
+                q.Enqueue(nid);
+            }
+        }
+        return d;
     }
 
     void SpawnCoinAt(Vector3 pos)
@@ -1980,19 +2031,6 @@ Vector3 PickSpawnCell()
         HudText(new Rect(hx + totalHearts * 45f * s + 6f * s, hy + 3f * s, 150f * s, hs),
             Hearts + " / " + totalHearts, hudSmallStyle, new Color(1f, 0.69f, 0.71f));
 
-        // —— 左上：电池（无底板） ——
-        float coinD = 26f * s;
-        Rect coinIcon = new Rect(40f * s, 96f * s, coinD, coinD);
-        Color batteryColor = new Color(0.24f, 0.82f, 1f);
-        GUI.DrawTexture(coinIcon, HudRoundTex(Mathf.Max(2, Mathf.RoundToInt(coinD)), Mathf.Max(2, Mathf.RoundToInt(coinD)),
-            Mathf.RoundToInt(coinD * 0.5f), batteryColor, Color.clear, 0f));
-        float spark = 9f * s;
-        GUI.DrawTexture(new Rect(coinIcon.x + 7f * s, coinIcon.y + 6f * s, spark, spark),
-            HudRoundTex(Mathf.Max(2, Mathf.RoundToInt(spark)), Mathf.Max(2, Mathf.RoundToInt(spark)),
-            Mathf.RoundToInt(spark * 0.5f), new Color(0.86f, 0.98f, 1f, 0.85f), Color.clear, 0f));
-        HudTextEx(new Rect(coinIcon.xMax + 9f * s, 91f * s, 60f * s, 36f * s), "电池", hudLabelStyle, new Color(0.90f, 0.93f, 0.96f, 0.88f), true);
-        HudTextEx(new Rect(coinIcon.xMax + 56f * s, 86f * s, 140f * s, 44f * s), CoinsCollected + " / " + coinCount, hudValueStyle, new Color(0.86f, 0.98f, 1f), true);
-
         // —— 右上：出口气息（只在接近时提示，不给精确距离） ——
         if (IsPlaying && player != null && PathDistanceToExit() <= 12f)
         {
@@ -2234,7 +2272,7 @@ Vector3 PickSpawnCell()
             smallStyle.alignment = TextAnchor.MiddleCenter;
             smallStyle.normal.textColor = Color.white;
             GUI.Label(new Rect(0f, Screen.height * 0.5f + 10f, Screen.width, 40f),
-                "用时 " + Elapsed.ToString("0") + " 秒　·　电池 " + CoinsCollected + " 枚　·　生命 " + Hearts + "/" + Mathf.Max(1, playerHearts) + "　·　按 R 再来一局", smallStyle);
+                "用时 " + Elapsed.ToString("0") + " 秒　·　生命 " + Hearts + "/" + Mathf.Max(1, playerHearts) + "　·　按 R 再来一局", smallStyle);
             smallStyle.alignment = TextAnchor.MiddleLeft;
         }
     }
