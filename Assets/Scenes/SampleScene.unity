@@ -15189,11 +15189,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   player: {fileID: 1881756348}
   exitMarker: {fileID: 557311810}
-  coinMaterial: {fileID: 2100000, guid: d0dfcfd0e971aa34f9fee384b40c6418, type: 2}
+  coinMaterial: {fileID: 2100000, guid: 77903675e90e0314581ab7c3a50a6519, type: 2}
   startTime: 150
-  coinBonus: 10
-  coinStaminaRestore: 40
-  coinCount: 30
+  coinCount: 18
   coinPickupRadius: 0.9
   gridW: 33
   gridH: 33
@@ -15205,12 +15203,12 @@ MonoBehaviour:
   spawnMaxFrac: 0.85
   loopDoorCount: 26
   loopDoorMinSpacing: 4
-  playerHearts: 3
+  playerHearts: 2
   chaserCount: 1
   chaserSpeed: 7.8
   chaserHitRadius: 1.15
   chaserStunSeconds: 2
-  hurtInvuln: 0.8
+  hurtInvuln: 1.1
   knockbackDistance: 2
   chaserSpawnMinPlayerDist: 24
   chaserSpawnMinChaserDist: 16
@@ -15224,9 +15222,9 @@ MonoBehaviour:
   trapMinSpacing: 14
   abilityCharges: 3
   skillStaminaLockSeconds: 6
-  skillInvulnSeconds: 4
-  skillPhaseMaxSeconds: 4
-  skillPhaseSpeed: 8
+  skillShieldSeconds: 12
+  shieldStunSeconds: 1
+  skillSilenceSeconds: 8
 --- !u!4 &668997783
 Transform:
   m_ObjectHideFlags: 0

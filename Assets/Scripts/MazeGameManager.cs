@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 public class MazeGameManager : MonoBehaviour
@@ -8,11 +8,10 @@ public class MazeGameManager : MonoBehaviour
     public MazePlayerController player;
     public Transform exitMarker;
     public Material coinMaterial;
+    static Material coinTipMaterial;
 
     public float startTime = 150f;
-    public float coinBonus = 10f;
-    public float coinStaminaRestore = 40f;
-    public int coinCount = 30;
+    public int coinCount = 18;
     public float coinPickupRadius = 0.9f;
 
     public int gridW = 33;
@@ -30,13 +29,13 @@ public float spawnMaxFrac = 0.85f;
     public int loopDoorCount = 26;
     public float loopDoorMinSpacing = 4f;
 
-    public int playerHearts = 3;
+    public int playerHearts = 2;
     [Tooltip("每局生成的追猎者数量")]
     public int chaserCount = 1;
     public float chaserSpeed = 7.8f;
     public float chaserHitRadius = 1.15f;
     public float chaserStunSeconds = 2f;
-    public float hurtInvuln = 0.8f;
+    public float hurtInvuln = 1.1f;
     public float knockbackDistance = 2f;
     public float chaserSpawnMinPlayerDist = 24f;
     public float chaserSpawnMinChaserDist = 16f;
@@ -63,8 +62,10 @@ public float spawnMaxFrac = 0.85f;
     public int abilityCharges = 3;
     [Tooltip("技能1：体力锁定在上限的秒数")]
     public float skillStaminaLockSeconds = 6f;
-    [Tooltip("技能2：无敌秒数")]
-    public float skillInvulnSeconds = 4f;
+    [Tooltip("技能2：护盾持续秒数，挡下一次攻击后消失")]
+    public float skillShieldSeconds = 12f;
+    [Tooltip("技能2：挡刀后追猎者的短晕秒数")]
+    public float shieldStunSeconds = 1f;
     [Tooltip("技能3：无声持续秒数（期间任何动作都不会发出声音）")]
     public float skillSilenceSeconds = 8f;
 
@@ -79,7 +80,6 @@ public float spawnMaxFrac = 0.85f;
     public LoseCause LoseReason { get; private set; }
     public float AbilityCharge01 { get { return abilityCharge01; } }
     public bool AbilityFull { get { return abilityCharge01 >= 0.999f; } }
-    public float SkillInvulnLeft { get { return Mathf.Max(0f, skillInvulnTimer); } }
 
     private Transform coinRoot;
     private Transform chaserRoot;
@@ -97,7 +97,6 @@ public float spawnMaxFrac = 0.85f;
     private GUIStyle heartStyle;
     private Texture2D white;
     private float pickupFlash;
-    private float respawnTimer;
     private float invulnTimer;
     private float hitFlash;
     private float heartShake;
@@ -135,7 +134,9 @@ public float spawnMaxFrac = 0.85f;
 
     private GUIStyle skillStyle;
     float abilityCharge01;
-    float skillInvulnTimer;
+    bool shieldArmed;
+    float shieldTimer;
+    float shieldFlash;
     float skillFlash;
     float skillToast;
     string skillToastText = "";
@@ -174,13 +175,14 @@ void StartNewGame()
         CoinsCollected = 0;
         Hearts = playerHearts;
         pickupFlash = 0f;
-        respawnTimer = 0f;
         invulnTimer = 0f;
         hitFlash = 0f;
         heartShake = 0f;
         hurtFloat = 0f;
         abilityCharge01 = 0f;
-        skillInvulnTimer = 0f;
+        shieldArmed = false;
+        shieldTimer = 0f;
+        shieldFlash = 0f;
         skillFlash = 0f;
         skillToast = 0f;
         skillToastText = "";
@@ -1205,7 +1207,6 @@ Vector3 PickSpawnCell()
     void ChaseCheck(Vector3 pp)
     {
         if (invulnTimer > 0f) return;
-        if (skillInvulnTimer > 0f) return;
         for (int i = 0; i < chasers.Count; i++)
         {
             MazeChaser c = chasers[i];
@@ -1224,12 +1225,30 @@ Vector3 PickSpawnCell()
     public void OnChaserStrike(MazeChaser chaser)
     {
         if (!IsPlaying || chaser == null || player == null) return;
-        if (invulnTimer > 0f || skillInvulnTimer > 0f) return;
+        if (invulnTimer > 0f) return;
 
         Vector3 d = player.transform.position - chaser.transform.position;
         d.y = 0f;
         float reach = chaserHitRadius + 0.35f;
         if (d.sqrMagnitude > reach * reach) return;   // 起手期间跑掉了就落空
+
+        if (shieldArmed)
+        {
+            shieldArmed = false;
+            shieldTimer = 0f;
+            shieldFlash = 0.55f;
+
+            Vector3 push = player.transform.position - chaser.transform.position;
+            push.y = 0f;
+            if (push.sqrMagnitude < 0.0001f) push = -player.transform.forward;
+            push.Normalize();
+            player.Knockback(push, knockbackDistance * 0.8f);
+            player.TriggerShake(0.35f, 0.2f);
+            chaser.Stun(shieldStunSeconds, push);
+            ShowSkillToast("护盾挡下了这一刀", 1.2f);
+            return;
+        }
+
         HurtPlayer(chaser);
     }
 
@@ -1302,7 +1321,7 @@ Vector3 PickSpawnCell()
             k = Mathf.Clamp01(hitFlash / 0.55f);
             tint = new Color(1f, 0.2f, 0.16f);
         }
-        else if (skillInvulnTimer > 0f)
+        else if (shieldArmed)
         {
             k = 0.8f;
             tint = new Color(1f, 0.85f, 0.25f);
@@ -1330,7 +1349,7 @@ Vector3 PickSpawnCell()
         if (!AbilityFull)
         {
             int need = Mathf.Max(1, Mathf.CeilToInt((1f - abilityCharge01) * Mathf.Max(1, abilityCharges)));
-            ShowSkillToast("能量不足 · 还需 " + need + " 枚金币", 1.1f);
+            ShowSkillToast("能量不足 · 还需 " + need + " 枚电池", 1.1f);
             return;
         }
 
@@ -1342,9 +1361,10 @@ Vector3 PickSpawnCell()
         }
         else if (idx == 2)
         {
-            if (skillInvulnTimer > 0f) { ShowSkillToast("无敌中，不必重复", 1f); return; }
-            skillInvulnTimer = skillInvulnSeconds;
-            ShowSkillToast("技能2 · 无敌 " + skillInvulnSeconds.ToString("0") + " 秒", 1.8f);
+            if (shieldArmed) { ShowSkillToast("护盾已在身上", 1f); return; }
+            shieldArmed = true;
+            shieldTimer = skillShieldSeconds;
+            ShowSkillToast("技能2 · 护盾 " + skillShieldSeconds.ToString("0") + " 秒，挡下一次攻击", 1.8f);
         }
         else if (idx == 3)
         {
@@ -1366,7 +1386,12 @@ Vector3 PickSpawnCell()
 
     void UpdateSkillTimers()
     {
-        if (skillInvulnTimer > 0f) skillInvulnTimer -= Time.deltaTime;
+        if (shieldTimer > 0f)
+        {
+            shieldTimer -= Time.deltaTime;
+            if (shieldTimer <= 0f) { shieldTimer = 0f; shieldArmed = false; }
+        }
+        if (shieldFlash > 0f) shieldFlash -= Time.deltaTime;
         if (skillFlash > 0f) skillFlash -= Time.deltaTime;
         if (skillToast > 0f) skillToast -= Time.deltaTime;
     }
@@ -1380,22 +1405,58 @@ Vector3 PickSpawnCell()
         root.transform.SetParent(transform, false);
         coinRoot = root.transform;
 
-        for (int i = 0; i < coinCount; i++) SpawnCoin();
+        int spawned = 0;
+
+        // 出生点 4~15 米内保底 3 枚，开局就有方向
+        for (int i = 0; i < 3; i++)
+            if (SpawnCoinInRect(1, gridW - 2, 1, gridH - 2, 4f, 15f)) spawned++;
+
+        // 四象限每块至少 5 枚，别全挤在一角
+        int midX = gridW / 2;
+        int midY = gridH / 2;
+        for (int q = 0; q < 4; q++)
+        {
+            int x0 = (q % 2 == 0) ? 1 : midX;
+            int x1 = (q % 2 == 0) ? midX - 1 : gridW - 2;
+            int y0 = (q < 2) ? 1 : midY;
+            int y1 = (q < 2) ? midY - 1 : gridH - 2;
+            for (int i = 0; i < 3; i++)
+                if (SpawnCoinInRect(x0, x1, y0, y1, 4f, 999f)) spawned++;
+        }
+
+        // 余下的随机铺满
+        int guard = 0;
+        while (spawned < coinCount && guard < 600)
+        {
+            guard++;
+            if (SpawnCoinInRect(1, gridW - 2, 1, gridH - 2, 4f, 999f)) spawned++;
+        }
     }
 
-    void SpawnCoin()
+    bool SpawnCoinInRect(int gx0, int gx1, int gy0, int gy1, float minSpawnDist, float maxSpawnDist)
     {
-        if (coinRoot == null) return;
+        if (coinRoot == null) return false;
 
-        for (int attempt = 0; attempt < 120; attempt++)
+        gx0 = Mathf.Clamp(gx0, 1, gridW - 2);
+        gx1 = Mathf.Clamp(gx1, gx0, gridW - 2);
+        gy0 = Mathf.Clamp(gy0, 1, gridH - 2);
+        gy1 = Mathf.Clamp(gy1, gy0, gridH - 2);
+
+        for (int attempt = 0; attempt < 200; attempt++)
         {
-            int gx = Random.Range(1, gridW - 1);
-            int gy = Random.Range(1, gridH - 1);
+            int gx = Random.Range(gx0, gx1 + 1);
+            int gy = Random.Range(gy0, gy1 + 1);
             Vector3 pos = new Vector3(gx * cell + cell * 0.5f, 0.75f, gy * cell + cell * 0.5f);
 
             Vector3 probe = new Vector3(pos.x, 1.15f, pos.z);
             if (Physics.CheckSphere(probe, 0.5f)) continue;
-            if (player != null && Vector3.Distance(probe, player.transform.position + Vector3.up * 1.15f) < 4f) continue;
+
+            if (player != null)
+            {
+                float d = Vector3.Distance(probe, player.transform.position + Vector3.up * 1.15f);
+                if (d < minSpawnDist || d > maxSpawnDist) continue;
+            }
+
             if (exitMarker != null && Vector3.Distance(pos, exitPos) < 6f) continue;
 
             bool tooClose = false;
@@ -1406,18 +1467,42 @@ Vector3 PickSpawnCell()
             }
             if (tooClose) continue;
 
-            GameObject coin = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            coin.name = "Coin";
-            coin.transform.SetParent(coinRoot, false);
-            coin.transform.position = pos;
-            coin.transform.localScale = new Vector3(0.5f, 0.5f, 0.5f);
-            Collider col = coin.GetComponent<Collider>();
-            if (col != null) Destroy(col);
-            var rend = coin.GetComponent<Renderer>();
-            if (coinMaterial != null) rend.sharedMaterial = coinMaterial;
-            coins.Add(coin.transform);
-            return;
+            SpawnCoinAt(pos);
+            return true;
         }
+        return false;
+    }
+
+    void SpawnCoinAt(Vector3 pos)
+    {
+        GameObject coin = new GameObject("Battery");
+        coin.transform.SetParent(coinRoot, false);
+        coin.transform.position = pos;
+        coin.transform.rotation = Quaternion.Euler(0f, Random.Range(0f, 360f), 14f);
+
+        // 主体：短圆柱，像一节电池
+        GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        body.name = "Body";
+        body.transform.SetParent(coin.transform, false);
+        body.transform.localScale = new Vector3(0.34f, 0.28f, 0.34f);
+        Collider bodyCol = body.GetComponent<Collider>();
+        if (bodyCol != null) Destroy(bodyCol);
+        Renderer bodyRend = body.GetComponent<Renderer>();
+        if (coinMaterial != null) bodyRend.sharedMaterial = coinMaterial;
+
+        // 正极帽：小而亮，一眼分清头和尾
+        GameObject tip = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        tip.name = "Tip";
+        tip.transform.SetParent(coin.transform, false);
+        tip.transform.localPosition = new Vector3(0f, 0.34f, 0f);
+        tip.transform.localScale = new Vector3(0.14f, 0.06f, 0.14f);
+        Collider tipCol = tip.GetComponent<Collider>();
+        if (tipCol != null) Destroy(tipCol);
+        Renderer tipRend = tip.GetComponent<Renderer>();
+        if (coinTipMaterial != null) tipRend.sharedMaterial = coinTipMaterial;
+        else if (coinMaterial != null) tipRend.sharedMaterial = coinMaterial;
+
+        coins.Add(coin.transform);
     }
 
     Vector3 CellCenter(int x, int y)
@@ -1528,11 +1613,8 @@ Vector3 PickSpawnCell()
                     coins.RemoveAt(i);
                     Destroy(c.gameObject);
                     CoinsCollected++;
-                    TimeLeft += coinBonus;
-                    player.RestoreStamina(coinStaminaRestore);
                     abilityCharge01 = Mathf.Min(1f, abilityCharge01 + 1f / Mathf.Max(1, abilityCharges));
                     pickupFlash = 0.8f;
-                    respawnTimer = 1.2f;
                 }
             }
 
@@ -1546,12 +1628,6 @@ Vector3 PickSpawnCell()
                 player.controllable = false;
                 return;
             }
-        }
-
-        if (respawnTimer > 0f)
-        {
-            respawnTimer -= Time.deltaTime;
-            if (respawnTimer <= 0f && coins.Count < coinCount) SpawnCoin();
         }
 
         if (TimeLeft <= 0f)
@@ -1904,17 +1980,18 @@ Vector3 PickSpawnCell()
         HudText(new Rect(hx + totalHearts * 45f * s + 6f * s, hy + 3f * s, 150f * s, hs),
             Hearts + " / " + totalHearts, hudSmallStyle, new Color(1f, 0.69f, 0.71f));
 
-        // —— 左上：金币（无底板） ——
+        // —— 左上：电池（无底板） ——
         float coinD = 26f * s;
         Rect coinIcon = new Rect(40f * s, 96f * s, coinD, coinD);
+        Color batteryColor = new Color(0.24f, 0.82f, 1f);
         GUI.DrawTexture(coinIcon, HudRoundTex(Mathf.Max(2, Mathf.RoundToInt(coinD)), Mathf.Max(2, Mathf.RoundToInt(coinD)),
-            Mathf.RoundToInt(coinD * 0.5f), HudGold, Color.clear, 0f));
+            Mathf.RoundToInt(coinD * 0.5f), batteryColor, Color.clear, 0f));
         float spark = 9f * s;
         GUI.DrawTexture(new Rect(coinIcon.x + 7f * s, coinIcon.y + 6f * s, spark, spark),
             HudRoundTex(Mathf.Max(2, Mathf.RoundToInt(spark)), Mathf.Max(2, Mathf.RoundToInt(spark)),
-            Mathf.RoundToInt(spark * 0.5f), new Color(1f, 0.96f, 0.78f, 0.75f), Color.clear, 0f));
-        HudTextEx(new Rect(coinIcon.xMax + 9f * s, 91f * s, 60f * s, 36f * s), "金币", hudLabelStyle, new Color(0.90f, 0.93f, 0.96f, 0.88f), true);
-        HudTextEx(new Rect(coinIcon.xMax + 56f * s, 86f * s, 110f * s, 44f * s), CoinsCollected.ToString(), hudValueStyle, new Color(1f, 0.94f, 0.82f), true);
+            Mathf.RoundToInt(spark * 0.5f), new Color(0.86f, 0.98f, 1f, 0.85f), Color.clear, 0f));
+        HudTextEx(new Rect(coinIcon.xMax + 9f * s, 91f * s, 60f * s, 36f * s), "电池", hudLabelStyle, new Color(0.90f, 0.93f, 0.96f, 0.88f), true);
+        HudTextEx(new Rect(coinIcon.xMax + 56f * s, 86f * s, 140f * s, 44f * s), CoinsCollected + " / " + coinCount, hudValueStyle, new Color(0.86f, 0.98f, 1f), true);
 
         // —— 右上：出口气息（只在接近时提示，不给精确距离） ——
         if (IsPlaying && player != null && PathDistanceToExit() <= 12f)
@@ -1981,14 +2058,14 @@ Vector3 PickSpawnCell()
         }
 
         // —— 技能：三张等宽小卡，与体力条同列 ——
-        string[] skillNames = new string[] { "满体力", "无敌", "无声" };
+        string[] skillNames = new string[] { "满体力", "护盾", "无声" };
         for (int i = 0; i < 3; i++)
         {
             bool on = false;
             if (player != null)
             {
                 if (i == 0 && player.IsStaminaLocked) on = true;
-                if (i == 1 && skillInvulnTimer > 0f) on = true;
+                if (i == 1 && shieldArmed) on = true;
                 if (i == 2 && player.IsSilent) on = true;
             }
             bool ready = full || on;
@@ -2014,13 +2091,13 @@ Vector3 PickSpawnCell()
         {
             float a = Mathf.Clamp01(pickupFlash / 0.8f);
             HudText(new Rect(0f, bh - 268f * s, sw, 30f * s),
-                "+" + coinBonus.ToString("0") + " 秒   ·   +" + coinStaminaRestore.ToString("0") + " 体力   ·   能量 +" + Mathf.RoundToInt(100f / Mathf.Max(1, abilityCharges)) + "%",
+                "能量 +" + Mathf.RoundToInt(100f / Mathf.Max(1, abilityCharges)) + "%",
                 hudCenterStyle, new Color(0.5f, 0.9f, 0.63f, a));
         }
         if (player != null)
         {
             string buffLine = "";
-            if (skillInvulnTimer > 0f) buffLine = "无敌 " + skillInvulnTimer.ToString("0.0") + " 秒";
+            if (shieldArmed) buffLine = "护盾 · 可挡一次（" + shieldTimer.ToString("0") + " 秒）";
             else if (player.IsSilent) buffLine = "无声 " + player.SilenceLeft.ToString("0.0") + " 秒";
             else if (player.IsStaminaLocked) buffLine = "体力锁定 " + player.StaminaLockLeft.ToString("0.0") + " 秒";
             if (buffLine.Length > 0)
@@ -2101,6 +2178,13 @@ Vector3 PickSpawnCell()
             GUI.color = Color.white;
         }
 
+        if (shieldFlash > 0f)
+        {
+            GUI.color = new Color(0.35f, 0.85f, 1f, Mathf.Clamp01(shieldFlash / 0.55f) * 0.26f);
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), white);
+            GUI.color = Color.white;
+        }
+
         if (trapTriggerFlash > 0f)
         {
             GUI.color = new Color(1f, 0.52f, 0.12f, Mathf.Clamp01(trapTriggerFlash / 0.55f) * 0.20f);
@@ -2150,7 +2234,7 @@ Vector3 PickSpawnCell()
             smallStyle.alignment = TextAnchor.MiddleCenter;
             smallStyle.normal.textColor = Color.white;
             GUI.Label(new Rect(0f, Screen.height * 0.5f + 10f, Screen.width, 40f),
-                "用时 " + Elapsed.ToString("0") + " 秒　·　金币 " + CoinsCollected + " 枚　·　生命 " + Hearts + "/" + Mathf.Max(1, playerHearts) + "　·　按 R 再来一局", smallStyle);
+                "用时 " + Elapsed.ToString("0") + " 秒　·　电池 " + CoinsCollected + " 枚　·　生命 " + Hearts + "/" + Mathf.Max(1, playerHearts) + "　·　按 R 再来一局", smallStyle);
             smallStyle.alignment = TextAnchor.MiddleLeft;
         }
     }
