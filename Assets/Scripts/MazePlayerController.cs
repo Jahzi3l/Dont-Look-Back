@@ -40,8 +40,8 @@ public class MazePlayerController : MonoBehaviour
     // ---------- 技能状态 ----------
     public bool IsStaminaLocked { get { return staminaLockTimer > 0f; } }
     public float StaminaLockLeft { get { return Mathf.Max(0f, staminaLockTimer); } }
-    public bool IsPhasing { get; private set; }
-    public float PhaseLeft { get { return Mathf.Max(0f, phaseTimer); } }
+    public bool IsSilent { get { return silenceTimer > 0f; } }
+    public float SilenceLeft { get { return Mathf.Max(0f, silenceTimer); } }
 
     // ---------- 陷阱交互 ----------
     /// <summary>正在长按激活陷阱（视觉层用来切俯身操作姿态）。</summary>
@@ -57,8 +57,7 @@ public class MazePlayerController : MonoBehaviour
     private float shakeTime;
     private float shakeAmp;
     private float staminaLockTimer;
-    private float phaseTimer;
-    private float phaseMoveSpeed = 8f;
+    private float silenceTimer;
     private float trapInteractTarget;
     private float trapSnapTimer;
     private float trapSnap01;
@@ -133,6 +132,8 @@ public class MazePlayerController : MonoBehaviour
             trapSnap01 = 0f;
         }
 
+        if (silenceTimer > 0f) silenceTimer -= Time.deltaTime;
+
         float h = 0f;
         float v = 0f;
         if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) h -= 1f;
@@ -149,22 +150,6 @@ public class MazePlayerController : MonoBehaviour
         bool wantSprint = moving && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
         // 蹲在陷阱边操作时不再冲刺，避免滑步冲刺的怪姿态
         if (IsTrapInteracting) wantSprint = false;
-
-        // ---------- 穿墙模式：不走 CharacterController，直接平移，y 轴锁死 ----------
-        if (IsPhasing)
-        {
-            phaseTimer -= Time.deltaTime;
-            if (phaseTimer < 0f) phaseTimer = 0f;
-
-            if (moving)
-            {
-                Vector3 step = move * phaseMoveSpeed * Time.deltaTime;
-                transform.position += step;
-            }
-
-            IsSprinting = false;
-            return;
-        }
 
         if (IsFatigued && CurrentStamina >= fatigueExit) IsFatigued = false;
 
@@ -289,30 +274,13 @@ public class MazePlayerController : MonoBehaviour
         regenTimer = 0f;
     }
 
-    /// <summary>技能3：进入穿墙模式，速度固定，y 不变，直到 GameManager 判定穿完或超时。</summary>
-    public void BeginPhase(float maxSeconds, float speed)
+    /// <summary>技能3：进入无声状态，期间任何动作都不会发出声音吸引追猎者。</summary>
+    public void ActivateSilence(float seconds)
     {
-        if (IsPhasing) return;
-        IsPhasing = true;
-        phaseTimer = Mathf.Max(0.2f, maxSeconds);
-        phaseMoveSpeed = Mathf.Max(1f, speed);
-        verticalSpeed = 0f;
-        IsSprinting = false;
+        silenceTimer = Mathf.Max(silenceTimer, seconds);
     }
 
-    public void EndPhase()
-    {
-        IsPhasing = false;
-        phaseTimer = 0f;
-        verticalSpeed = 0f;
-        if (controller != null)
-        {
-            controller.enabled = false;
-            controller.enabled = true;
-        }
-    }
-
-    /// <summary>瞬间放到指定位置（穿墙超时的安全落点用）。</summary>
+    /// <summary>瞬间放到指定位置（安全落点用）。</summary>
     public void TeleportTo(Vector3 pos)
     {
         if (controller != null)
@@ -368,8 +336,7 @@ public class MazePlayerController : MonoBehaviour
         IsFatigued = false;
         regenTimer = 0f;
         staminaLockTimer = 0f;
-        IsPhasing = false;
-        phaseTimer = 0f;
+        silenceTimer = 0f;
         trapInteractTarget = 0f;
         TrapInteractK = 0f;
         IsTrapInteracting = false;

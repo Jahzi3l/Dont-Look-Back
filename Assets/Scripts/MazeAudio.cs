@@ -169,7 +169,7 @@ public class MazeAudio : MonoBehaviour
         bool sprint = pc != null && pc.IsSprinting;
         CharacterController cc = playerT.GetComponent<CharacterController>();
         float planar = cc != null ? new Vector2(cc.velocity.x, cc.velocity.z).magnitude : 0f;
-        if (planar < 0.5f)
+        if (planar < 0.5f || (pc != null && pc.IsSilent))
         {
             playerStepTimer = 0f;
         }

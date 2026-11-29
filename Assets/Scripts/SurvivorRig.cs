@@ -217,7 +217,7 @@ public partial class SurvivorRig : MonoBehaviour
         bool moving = speedSmooth > 0.35f;
         bool sprinting = player != null && player.IsSprinting;
         bool fatigued = player != null && player.IsFatigued;
-        bool phasing = player != null && player.IsPhasing;
+        bool silent = player != null && player.IsSilent;
         float interactK = player != null ? Mathf.Clamp01(player.TrapInteractK) : 0f;
         float snapK = player != null ? Mathf.Clamp01(player.TrapSnap01) : 0f;
 
@@ -284,11 +284,11 @@ public partial class SurvivorRig : MonoBehaviour
                 shadowT.position = new Vector3(p.x, 0.012f, p.z);
         }
 
-        // 上身：走快了前倾；冲刺压得更低，疲劳整个弓起来，穿墙微飘
+        // 上身：走快了前倾；冲刺压得更低，疲劳整个弓起来，无声时步子更轻
         float lean = Mathf.Lerp(0f, 4.5f, move)
                    + (sprinting ? 12f : 0f)
                    + (fatigued ? 22f : 0f)
-                   + (phasing ? 3f : 0f);
+                   + (silent ? 1.2f : 0f);
         float sway = s * (sprinting ? 3.4f : (fatigued ? 1.2f : 2.4f)) * move;
         float roll = s * (sprinting ? 2.4f : (fatigued ? 0.9f : 1.6f)) * move;
         Quaternion torsoTarget = Quaternion.Euler(lean + Mathf.Sin(idleTime * 1.9f) * 0.7f * (1f - move), sway, roll);

@@ -65,10 +65,8 @@ public float spawnMaxFrac = 0.85f;
     public float skillStaminaLockSeconds = 6f;
     [Tooltip("技能2：无敌秒数")]
     public float skillInvulnSeconds = 4f;
-    [Tooltip("技能3：穿墙最长秒数（兜底防卡墙）")]
-    public float skillPhaseMaxSeconds = 4f;
-    [Tooltip("技能3：穿墙移动速度")]
-    public float skillPhaseSpeed = 8f;
+    [Tooltip("技能3：无声持续秒数（期间任何动作都不会发出声音）")]
+    public float skillSilenceSeconds = 8f;
 
 
     public float TimeLeft { get; private set; }
@@ -138,10 +136,7 @@ public float spawnMaxFrac = 0.85f;
     private GUIStyle skillStyle;
     float abilityCharge01;
     float skillInvulnTimer;
-    bool phaseSawWall;
-    int phaseStartCx;
-    int phaseStartCy;
-    float phaseFlash;
+    float skillFlash;
     float skillToast;
     string skillToastText = "";
 
@@ -186,8 +181,7 @@ void StartNewGame()
         hurtFloat = 0f;
         abilityCharge01 = 0f;
         skillInvulnTimer = 0f;
-        phaseSawWall = false;
-        phaseFlash = 0f;
+        skillFlash = 0f;
         skillToast = 0f;
         skillToastText = "";
 
@@ -1019,7 +1013,8 @@ Vector3 PickSpawnCell()
                     if (player != null) player.TrapArmSnap();
                     trapHoldTimer = 0f;
                     ArmTrapNoise(trapNear.Pos);
-                    ShowSkillToast("陷阱已激活 · 定身 " + trapRootSeconds.ToString("0.#") + " 秒；响声会引来附近的它", 1.9f);
+                    string armTail = (player != null && player.IsSilent) ? "；无声中，这次没有声响" : "；响声会引来附近的它";
+                    ShowSkillToast("陷阱已激活 · 定身 " + trapRootSeconds.ToString("0.#") + " 秒" + armTail, 1.9f);
                     Debug.Log("[Trap] armed " + trapNear.name);
                 }
             }
@@ -1049,6 +1044,7 @@ Vector3 PickSpawnCell()
     void ArmTrapNoise(Vector3 pos)
     {
         if (chasers.Count == 0 || trapArmNoiseRadius <= 0f) return;
+        if (player != null && player.IsSilent) return;   // 无声期间上膛也不出声
         float r2 = trapArmNoiseRadius * trapArmNoiseRadius;
         for (int i = 0; i < chasers.Count; i++)
         {
@@ -1210,7 +1206,6 @@ Vector3 PickSpawnCell()
     {
         if (invulnTimer > 0f) return;
         if (skillInvulnTimer > 0f) return;
-        if (player != null && player.IsPhasing) return;
         for (int i = 0; i < chasers.Count; i++)
         {
             MazeChaser c = chasers[i];
@@ -1230,7 +1225,6 @@ Vector3 PickSpawnCell()
     {
         if (!IsPlaying || chaser == null || player == null) return;
         if (invulnTimer > 0f || skillInvulnTimer > 0f) return;
-        if (player.IsPhasing) return;
 
         Vector3 d = player.transform.position - chaser.transform.position;
         d.y = 0f;
@@ -1313,10 +1307,10 @@ Vector3 PickSpawnCell()
             k = 0.8f;
             tint = new Color(1f, 0.85f, 0.25f);
         }
-        else if (player != null && player.IsPhasing)
+        else if (player != null && player.IsSilent)
         {
-            k = 0.9f;
-            tint = new Color(0.35f, 0.9f, 1f);
+            k = 0.55f;
+            tint = new Color(0.62f, 0.78f, 0.86f);
         }
         else if (player != null && player.IsStaminaLocked)
         {
@@ -1354,16 +1348,10 @@ Vector3 PickSpawnCell()
         }
         else if (idx == 3)
         {
-            if (player.IsPhasing) { ShowSkillToast("正在穿墙中", 1f); return; }
-            Vector3 pp = player.transform.position;
-            int cx, cy;
-            MazeChaser.WorldToCell(pp, out cx, out cy);
-            phaseStartCx = cx;
-            phaseStartCy = cy;
-            player.BeginPhase(skillPhaseMaxSeconds, skillPhaseSpeed);
-            phaseSawWall = false;
-            phaseFlash = 0.35f;
-            ShowSkillToast("技能3 · 穿墙启动，完整穿过一堵墙即结束", 1.8f);
+            if (player.IsSilent) { ShowSkillToast("无声中，不必重复", 1f); return; }
+            player.ActivateSilence(skillSilenceSeconds);
+            skillFlash = 0.35f;
+            ShowSkillToast("技能3 · 无声 " + skillSilenceSeconds.ToString("0") + " 秒，所有动作都不会出声", 2f);
         }
         else return;
 
@@ -1376,61 +1364,11 @@ Vector3 PickSpawnCell()
         skillToast = seconds;
     }
 
-    void UpdatePhaseState()
+    void UpdateSkillTimers()
     {
         if (skillInvulnTimer > 0f) skillInvulnTimer -= Time.deltaTime;
-        if (phaseFlash > 0f) phaseFlash -= Time.deltaTime;
+        if (skillFlash > 0f) skillFlash -= Time.deltaTime;
         if (skillToast > 0f) skillToast -= Time.deltaTime;
-
-        if (player == null || !player.IsPhasing) return;
-
-        Vector3 pp = player.transform.position;
-        int gx, gy;
-        bool open = MazeChaser.WorldToCell(pp, out gx, out gy);
-
-        if (!open)
-        {
-            phaseSawWall = true;
-        }
-        else if (phaseSawWall && (gx != phaseStartCx || gy != phaseStartCy))
-        {
-            player.EndPhase();
-            phaseFlash = 0.45f;
-            ShowSkillToast("穿墙完成", 1.1f);
-            return;
-        }
-
-        if (player.IsPhasing && player.PhaseLeft <= 0f)
-        {
-            Vector3 safe = FindNearestOpenCenter(player.transform.position);
-            player.EndPhase();
-            player.TeleportTo(safe);
-            phaseFlash = 0.45f;
-            ShowSkillToast("穿墙超时 · 已送回安全位置", 1.4f);
-        }
-    }
-
-    Vector3 FindNearestOpenCenter(Vector3 world)
-    {
-        int cx, cy;
-        MazeChaser.WorldToCell(world, out cx, out cy);
-        bool[,] grid = MazeChaser.OpenGrid;
-        for (int r = 0; r <= 24; r++)
-        {
-            for (int dx = -r; dx <= r; dx++)
-            {
-                for (int dy = -r; dy <= r; dy++)
-                {
-                    if (Mathf.Abs(dx) != r && Mathf.Abs(dy) != r) continue;
-                    int nx = cx + dx;
-                    int ny = cy + dy;
-                    if (nx < 0 || ny < 0 || nx >= gridW || ny >= gridH) continue;
-                    if (!grid[nx, ny]) continue;
-                    return MazeChaser.CellCenter(nx, ny);
-                }
-            }
-        }
-        return startPos;
     }
 
     void RebuildCoins()
@@ -1531,7 +1469,7 @@ Vector3 PickSpawnCell()
         if (hurtFloat > 0f) hurtFloat -= Time.deltaTime;
         if (invulnTimer > 0f) invulnTimer -= Time.deltaTime;
         if (trapTriggerFlash > 0f) trapTriggerFlash -= Time.deltaTime;
-        UpdatePhaseState();
+        UpdateSkillTimers();
         UpdatePlayerTint();
         AnimateExitFx();
 
@@ -2043,7 +1981,7 @@ Vector3 PickSpawnCell()
         }
 
         // —— 技能：三张等宽小卡，与体力条同列 ——
-        string[] skillNames = new string[] { "满体力", "无敌", "穿墙" };
+        string[] skillNames = new string[] { "满体力", "无敌", "无声" };
         for (int i = 0; i < 3; i++)
         {
             bool on = false;
@@ -2051,7 +1989,7 @@ Vector3 PickSpawnCell()
             {
                 if (i == 0 && player.IsStaminaLocked) on = true;
                 if (i == 1 && skillInvulnTimer > 0f) on = true;
-                if (i == 2 && player.IsPhasing) on = true;
+                if (i == 2 && player.IsSilent) on = true;
             }
             bool ready = full || on;
             Rect slot = new Rect(bx + i * (slotW + slotGap), slotY, slotW, slotH);
@@ -2083,7 +2021,7 @@ Vector3 PickSpawnCell()
         {
             string buffLine = "";
             if (skillInvulnTimer > 0f) buffLine = "无敌 " + skillInvulnTimer.ToString("0.0") + " 秒";
-            else if (player.IsPhasing) buffLine = "穿墙 " + player.PhaseLeft.ToString("0.0") + " 秒";
+            else if (player.IsSilent) buffLine = "无声 " + player.SilenceLeft.ToString("0.0") + " 秒";
             else if (player.IsStaminaLocked) buffLine = "体力锁定 " + player.StaminaLockLeft.ToString("0.0") + " 秒";
             if (buffLine.Length > 0)
                 HudText(new Rect(0f, bh - 236f * s, sw, 26f * s), buffLine, hudCenterStyle, new Color(0.55f, 0.95f, 1f));
@@ -2170,9 +2108,9 @@ Vector3 PickSpawnCell()
             GUI.color = Color.white;
         }
 
-        if (phaseFlash > 0f)
+        if (skillFlash > 0f)
         {
-            GUI.color = new Color(0.35f, 0.85f, 1f, Mathf.Clamp01(phaseFlash / 0.45f) * 0.22f);
+            GUI.color = new Color(0.58f, 0.78f, 0.92f, Mathf.Clamp01(skillFlash / 0.45f) * 0.16f);
             GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), white);
             GUI.color = Color.white;
         }

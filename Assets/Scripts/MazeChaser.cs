@@ -577,7 +577,7 @@ void FollowPath(float dt, float speedScale, float turnLimit)
     {
         if (target == null) return false;
         MazePlayerController pc = target.GetComponent<MazePlayerController>();
-        if (pc != null && pc.IsPhasing) return false;
+        if (pc != null && pc.IsSilent) return false;
         bool sprint = pc != null && pc.IsSprinting;
         float radius = sprint ? hearSprintRadius : hearWalkRadius;
         return FlatDist(transform.position, target.position) <= radius;
