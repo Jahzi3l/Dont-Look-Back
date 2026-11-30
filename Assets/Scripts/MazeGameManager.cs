@@ -247,6 +247,8 @@ public float spawnMaxFrac = 0.85f;
 
     void Start()
     {
+        MazeAtmosphere.Apply();
+
         if (player != null) startPos = player.transform.position;
 
         if (exitMarker != null)
@@ -1010,7 +1012,7 @@ Vector3 PickSpawnCell()
                 float dx = ch.transform.position.x - d.transform.position.x;
                 float dz = ch.transform.position.z - d.transform.position.z;
                 if (dx * dx + dz * dz > 2.2f * 2.2f) continue;
-                if (d.OpenForChaser()) ch.DoorBash(0.32f);
+                if (d.OpenForChaser(ch.transform.position)) ch.DoorBash(0.32f);
             }
         }
 
@@ -1058,7 +1060,7 @@ Vector3 PickSpawnCell()
                 }
                 else
                 {
-                    doorNear.Toggle();
+                    doorNear.Toggle(pp);
                     ShowSkillToast(doorNear.IsOpenTarget ? "门已打开" : "门已关上", 1.0f);
                 }
             }

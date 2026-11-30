@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// 房间与走廊之间的一扇门。门洞宽 2m，门板向门洞内侧（背离走廊）开启，
+/// 房间与走廊之间的一扇门。门洞宽 2m，门板按开门者所在的一侧、朝远离开门者的方向开启，
 /// 打开后贴在门洞侧墙上，不占通道。玩家轻按 F 开关；追猎者靠近关闭的门会自动撞开。
 /// 门不参与 MazeChaser 的静态寻路网格（门格中心不在门板扫过的范围里），
 /// 所以关门不会把 BFS 场切断。
@@ -28,8 +28,10 @@ public class MazeDoor : MonoBehaviour
     public float doorHeight = 2.18f;
     public bool startOpen = true;
     public float openSeconds = 0.42f;
-    // corridorDir 指向走廊；门统一 +90°，门板往背离走廊的房间一侧收。
+    // corridorDir 指向走廊。开门时按开门者所站的一侧选方向：站走廊开向房间，站房间开向走廊；
+    // 关门沿原路返回。openSign 是本次开启的旋转符号。
     public float openDegrees = 90f;
+    float openSign = 1f;
 
     [Header("运行时生成的可视部件（Builder 会填）")]
     public Transform hinge;
@@ -64,6 +66,7 @@ public class MazeDoor : MonoBehaviour
         Register(this);
         transform.rotation = Quaternion.LookRotation(Vector3.Cross(Vector3.up, corridorDir).normalized, Vector3.up);
         openDegrees = 90f;
+        openSign = 1f;
         if (hinge == null) BuildDoorGeometry(null, null, null);
         if (hinge != null) doorColliders = hinge.GetComponentsInChildren<Collider>(true);
         targetOpen = startOpen;
@@ -91,6 +94,7 @@ public class MazeDoor : MonoBehaviour
     {
         targetOpen = startOpen;
         open01 = startOpen ? 1f : 0f;
+        openSign = 1f;
         chaserCooldown = 0f;
         jammedUntil = 0f;
         ApplyOpen();
@@ -104,9 +108,24 @@ public class MazeDoor : MonoBehaviour
         SetOpen(false, false);
     }
 
+    /// <summary>玩家按 F：开门前按玩家所站的一侧选方向，关门沿原路返回。</summary>
+    public void Toggle(Vector3 openerPos)
+    {
+        if (!targetOpen) openSign = SwingSign(openerPos);
+        SetOpen(!targetOpen, false);
+    }
+
+    /// <summary>没有位置信息时的兜底：沿默认/当前方向开关。</summary>
     public void Toggle()
     {
         SetOpen(!targetOpen, false);
+    }
+
+    /// <summary>本地 +x 是房间一侧，-x 是走廊一侧：站在哪边，门就往另一边收。</summary>
+    float SwingSign(Vector3 openerPos)
+    {
+        Vector3 local = transform.InverseTransformPoint(openerPos);
+        return local.x > 0.01f ? -1f : 1f;
     }
 
     public void SetOpen(bool open, bool instant)
@@ -121,12 +140,13 @@ public class MazeDoor : MonoBehaviour
     }
 
     /// <summary>追猎者撞门：冷却内只触发一次，返回是否真的把门打开了。</summary>
-    public bool OpenForChaser()
+    public bool OpenForChaser(Vector3 chaserPos)
     {
         if (IsJammed) return false;
         if (chaserCooldown > 0f) return false;
         chaserCooldown = 0.9f;
         if (targetOpen) return false;
+        openSign = SwingSign(chaserPos);
         SetOpen(true, false);
         return true;
     }
@@ -147,7 +167,7 @@ public class MazeDoor : MonoBehaviour
     {
         if (hinge == null) return;
         float eased = Mathf.SmoothStep(0f, 1f, open01);
-        hinge.localRotation = Quaternion.Euler(0f, openDegrees * eased, 0f);
+        hinge.localRotation = Quaternion.Euler(0f, openDegrees * openSign * eased, 0f);
         if (doorColliders != null)
         {
             for (int i = 0; i < doorColliders.Length; i++)
@@ -160,7 +180,8 @@ public class MazeDoor : MonoBehaviour
     }
 
     // =====================================================================
-    // 几何：门根在门洞中心，本地 +z 沿门板长度，corridorDir 指向走廊，门板向本地 +x（房间一侧）打开
+    // 几何：门根在门洞中心，本地 +z 沿门板长度，corridorDir 指向走廊，
+    // 门板绕铰链转 ±90°，朝远离开门者的一侧收
     // =====================================================================
     public void BuildDoorGeometry(Material wood, Material iron, Material glow, bool buildFrame = true)
     {
