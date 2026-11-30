@@ -57,3 +57,7 @@ desktop.ini
 /[Aa]ssets/[Ss]creenshots/
 /_shots/
 /_captures/
+
+# ===== 本地备份（改动前的文件副本，不进仓库） =====
+/_backup_*/
+/_unity_backups/

@@ -403,6 +403,13 @@ public class MazeChaser : MonoBehaviour
     // =====================================================================
     // 生成
     // =====================================================================
+    // 供电系统联动：断电压到 8 米，供电回到 14 米（视觉锥下一帧自动更新）
+    public void SetSightRange(float range)
+    {
+        if (vision == null) return;
+        vision.range = Mathf.Max(2f, range);
+    }
+
     public static MazeChaser Spawn(Transform parent, Vector3 pos, Transform target, MazeGameManager game)
     {
         GameObject go = new GameObject("Chaser");

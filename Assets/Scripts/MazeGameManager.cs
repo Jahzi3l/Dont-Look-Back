@@ -101,6 +101,31 @@ public float spawnMaxFrac = 0.85f;
     private readonly List<Transform> coins = new List<Transform>();
     private readonly List<MazeChaser> chasers = new List<MazeChaser>();
 
+    // ===== B1 备用发电机 / 供电 =====
+    const int GenLayer = 2;
+    const float PowerDuration = 70f;
+    const float SightRangeDark = 8f;
+    const float SightRangeLit = 14f;
+    const float GeneratorInteractRadius = 2.8f;
+    const float FuelPickupRadius = 2.3f;
+    const float GeneratorHoldSeconds = 2.0f;
+
+    MazePower power = new MazePower();
+    Transform fuelRoot;
+    Transform generatorRoot;
+    Vector3 generatorPos;
+    readonly List<MazeFuel> fuels = new List<MazeFuel>();
+    int fuelCarried;
+    int fuelUsed;
+    bool nearGenerator;
+    MazeFuel nearFuel;
+    float generatorHold;
+    float generatorProgress;
+    bool powerOn;
+    float powerTimer;
+    Material lampHoodLitMat;
+    Material generatorBulbMat;
+
     MazeAudio mazeAudio;
     Texture2D fearTex;
     private Vector3 exitPos;
@@ -296,6 +321,18 @@ void StartNewGame()
         TimeLeft = startTime;
         Elapsed = 0f;
         CoinsCollected = 0;
+        power.Reset();
+        powerOn = false;
+        powerTimer = 0f;
+        fuelCarried = 0;
+        fuelUsed = 0;
+        generatorHold = 0f;
+        generatorProgress = 0f;
+        nearGenerator = false;
+        nearFuel = null;
+        if (fuelRoot != null) { Destroy(fuelRoot.gameObject); fuelRoot = null; }
+        if (generatorRoot != null) { Destroy(generatorRoot.gameObject); generatorRoot = null; }
+        fuels.Clear();
         Hearts = playerHearts;
         pickupFlash = 0f;
         invulnTimer = 0f;
@@ -346,6 +383,7 @@ void StartNewGame()
         if (useLegacyRoofStairs) BuildRoofLayer(spawn); else BuildUpperFloorCoins();
 
         SetPlayerTint(Color.white, 0f);
+        BuildPowerSystem(spawn);
     }
 
     int[,] exitDistField;
@@ -536,6 +574,7 @@ void StartNewGame()
         lamp.range = 4.2f;
         lamp.intensity = 0.6f;
         lamp.shadows = LightShadows.None;
+        power.AddSignLight(lamp);
 
         // 门缝往房间里漏出的一道冷光，贴地
         Material spillMat = MakeAdditiveMaterial(GetRadialGlowTexture(), new Color(0.35f, 1f, 0.55f, 0.55f));
@@ -1048,6 +1087,7 @@ Vector3 PickSpawnCell()
         fr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         fr.receiveShadows = false;
         fr.sharedMaterial = faceMat;
+        power.AddBoard(fr);
 
         GameObject back = GameObject.CreatePrimitive(PrimitiveType.Quad);
         back.name = "SignFaceBack";
@@ -1060,6 +1100,7 @@ Vector3 PickSpawnCell()
         br.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         br.receiveShadows = false;
         br.sharedMaterial = faceMat;
+        power.AddBoard(br);
 
         // 远看也认得出的绿色光晕
         GameObject halo = GameObject.CreatePrimitive(PrimitiveType.Quad);
@@ -1083,6 +1124,7 @@ Vector3 PickSpawnCell()
         lamp.range = 3.0f;
         lamp.intensity = 0.35f;
         lamp.shadows = LightShadows.None;
+        power.AddSignLight(lamp);
     }
 
     void BuildExitGuide(Transform parent)
@@ -1302,6 +1344,7 @@ Vector3 PickSpawnCell()
 
         // 面朝房间时的玩家右手 = -mount.right，箭头左右按它判（dot 已在挂载前算过）
         fr.sharedMaterial = dot > 0f ? matR : matL;
+        power.AddBoard(fr);
         return true;
     }
 
@@ -1935,6 +1978,340 @@ Vector3 PickSpawnCell()
             skillFlash = 0.25f;
             ShowSkillToast("诱饵 · 响声引向 5 米外" + (n > 0 ? "（" + n + " 只听见）" : ""), 1.4f);
         }
+    }
+
+    // ===== B1 备用发电机 / 供电 =====
+    void BuildPowerSystem(Vector3 spawn)
+    {
+        BuildPowerLamps();
+        BuildGenerator();
+        BuildFuels(spawn);
+        ApplyPowerState(false, false);
+        Debug.Log("[Power] 备用发电机就位 · 燃料 " + fuels.Count + " 桶 · 断电视野 " + SightRangeDark + " 米");
+    }
+
+    void BuildPowerLamps()
+    {
+        lampHoodLitMat = MakeGateMaterial(new Color(0.55f, 0.52f, 0.42f), new Color(0.95f, 0.82f, 0.52f));
+        for (int layer = 0; layer < 3; layer++)
+        {
+            int count = 0;
+            for (int x = 3; x < gridW - 3 && count < 14; x += 6)
+            {
+                for (int y = 3; y < gridH - 3 && count < 14; y += 6)
+                {
+                    if (!MazeChaser.OpenGrid[x, y]) continue;
+                    int openN = 0;
+                    if (MazeChaser.OpenGrid[x + 1, y]) openN++;
+                    if (MazeChaser.OpenGrid[x - 1, y]) openN++;
+                    if (MazeChaser.OpenGrid[x, y + 1]) openN++;
+                    if (MazeChaser.OpenGrid[x, y - 1]) openN++;
+                    if (openN < 2) continue;
+
+                    Vector3 p = MazeChaser.CellCenter(layer, x, y);
+                    p.y = MazeChaser.FloorY(layer) + 2.2f;
+
+                    GameObject lampGo = new GameObject("PowerLamp_" + layer + "_" + count);
+                    lampGo.transform.SetParent(transform, false);
+                    lampGo.transform.position = p;
+                    Light lamp = lampGo.AddComponent<Light>();
+                    lamp.type = LightType.Point;
+                    lamp.color = new Color(1f, 0.93f, 0.78f);
+                    lamp.range = 8.5f;
+                    lamp.intensity = 0.85f;
+                    lamp.shadows = LightShadows.None;
+
+                    GameObject hood = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    hood.name = "Hood";
+                    hood.transform.SetParent(lampGo.transform, false);
+                    hood.transform.localPosition = new Vector3(0f, 0.12f, 0f);
+                    hood.transform.localScale = new Vector3(0.40f, 0.10f, 0.40f);
+                    Destroy(hood.GetComponent<Collider>());
+                    Renderer hr = hood.GetComponent<Renderer>();
+                    hr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    hr.receiveShadows = false;
+
+                    power.AddLamp(lamp, hr, lampHoodLitMat);
+                    count++;
+                }
+            }
+        }
+    }
+
+    void BuildGenerator()
+    {
+        if (generatorRoot != null) { Destroy(generatorRoot.gameObject); generatorRoot = null; }
+
+        bool[,] open = MazeChaser.OpenGrid;
+        Vector3 spawnEye = player != null ? player.transform.position : new Vector3(gridW * cell * 0.5f, 0f, gridH * cell * 0.5f);
+        int bestX = -1, bestY = -1;
+        float bestScore = -999f;
+        for (int i = 0; i < 320; i++)
+        {
+            int x = Random.Range(3, gridW - 3);
+            int y = Random.Range(3, gridH - 3);
+            if (!open[x, y]) continue;
+            Vector3 p = MazeChaser.CellCenter(GenLayer, x, y);
+            float fromSpawn = Vector3.Distance(p, spawnEye);
+            if (fromSpawn < 34f) continue;
+            if (exitMarker != null && Vector3.Distance(p, exitDoorPos) < 14f) continue;
+            bool nearTrap = false;
+            for (int k = 0; k < traps.Count; k++)
+                if (traps[k] != null && Vector3.Distance(p, traps[k].Pos) < 8f) { nearTrap = true; break; }
+            if (nearTrap) continue;
+
+            int openN = 0;
+            if (open[x + 1, y]) openN++;
+            if (open[x - 1, y]) openN++;
+            if (open[x, y + 1]) openN++;
+            if (open[x, y - 1]) openN++;
+            float score = (4 - openN) * 10f + fromSpawn * 0.05f + Random.value * 3f;
+            if (score > bestScore) { bestScore = score; bestX = x; bestY = y; }
+        }
+        if (bestX < 0)
+        {
+            for (int i = 0; i < 300 && bestX < 0; i++)
+            {
+                int x = Random.Range(3, gridW - 3);
+                int y = Random.Range(3, gridH - 3);
+                if (!open[x, y]) continue;
+                if (Vector3.Distance(MazeChaser.CellCenter(GenLayer, x, y), spawnEye) < 30f) continue;
+                bestX = x; bestY = y;
+            }
+        }
+        if (bestX < 0) { bestX = gridW / 2; bestY = gridH / 2; }
+
+        generatorPos = MazeChaser.CellCenter(GenLayer, bestX, bestY);
+        GameObject rootGo = new GameObject("BackupGenerator");
+        generatorRoot = rootGo.transform;
+        generatorRoot.SetParent(transform, false);
+        generatorRoot.position = generatorPos;
+        generatorRoot.rotation = Quaternion.Euler(0f, Random.Range(0, 4) * 90f, 0f);
+        BuildGeneratorModel();
+    }
+
+    GameObject GenPart(PrimitiveType type, string name, Vector3 localPos, Vector3 localScale, Material mat)
+    {
+        GameObject go = GameObject.CreatePrimitive(type);
+        go.name = name;
+        go.transform.SetParent(generatorRoot, false);
+        go.transform.localPosition = localPos;
+        go.transform.localScale = localScale;
+        Destroy(go.GetComponent<Collider>());
+        Renderer r = go.GetComponent<Renderer>();
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        r.receiveShadows = false;
+        r.sharedMaterial = mat;
+        return go;
+    }
+
+    void BuildGeneratorModel()
+    {
+        Material body = MakeGateMaterial(new Color(0.20f, 0.22f, 0.24f), new Color(0.03f, 0.04f, 0.04f));
+        Material metal = MakeGateMaterial(new Color(0.34f, 0.36f, 0.38f), new Color(0.02f, 0.02f, 0.02f));
+        Material hazard = MakeGateMaterial(new Color(0.62f, 0.42f, 0.10f), new Color(0.20f, 0.11f, 0.02f));
+
+        GenPart(PrimitiveType.Cube, "Skid", new Vector3(0f, 0.06f, 0f), new Vector3(1.55f, 0.12f, 1.15f), metal);
+        GenPart(PrimitiveType.Cube, "Body", new Vector3(0f, 0.40f, 0f), new Vector3(1.35f, 0.68f, 0.95f), body);
+        GenPart(PrimitiveType.Cube, "ServicePanel", new Vector3(0f, 0.46f, 0.49f), new Vector3(0.92f, 0.40f, 0.06f), hazard);
+        GenPart(PrimitiveType.Cylinder, "Flywheel", new Vector3(0.52f, 0.40f, 0f), new Vector3(0.54f, 0.10f, 0.54f), metal)
+            .transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+        GenPart(PrimitiveType.Cylinder, "Exhaust", new Vector3(-0.44f, 0.98f, -0.20f), new Vector3(0.16f, 0.38f, 0.16f), metal);
+
+        generatorBulbMat = MakeGateMaterial(new Color(0.85f, 0.22f, 0.16f), new Color(0.70f, 0.12f, 0.08f));
+        GameObject bulb = GenPart(PrimitiveType.Sphere, "StatusBulb", new Vector3(-0.42f, 0.62f, 0.50f), Vector3.one * 0.10f, generatorBulbMat);
+        Destroy(bulb.GetComponent<Collider>());
+
+        GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        ring.name = "GenRing";
+        ring.transform.SetParent(generatorRoot, false);
+        ring.transform.localPosition = new Vector3(0f, 0.03f, 0f);
+        ring.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
+        ring.transform.localScale = new Vector3(2.6f, 2.6f, 1f);
+        Destroy(ring.GetComponent<Collider>());
+        Renderer rr = ring.GetComponent<Renderer>();
+        rr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        rr.receiveShadows = false;
+        rr.sharedMaterial = MakeAdditiveMaterial(GetRadialGlowTexture(), new Color(1f, 0.55f, 0.20f, 0.30f));
+    }
+
+    void BuildFuels(Vector3 spawn)
+    {
+        if (fuelRoot != null) { Destroy(fuelRoot.gameObject); fuelRoot = null; }
+        GameObject rootGo = new GameObject("FuelCans");
+        fuelRoot = rootGo.transform;
+        fuelRoot.SetParent(transform, false);
+        fuels.Clear();
+
+        bool[,] open = MazeChaser.OpenGrid;
+        for (int n = 0; n < 2; n++)
+        {
+            int bestX = -1, bestY = -1, bestLayer = 0;
+            float bestScore = -999f;
+            for (int i = 0; i < 420; i++)
+            {
+                int layer = (n == 0) ? Random.Range(0, 2) : Random.Range(0, 3);
+                int x = Random.Range(3, gridW - 3);
+                int y = Random.Range(3, gridH - 3);
+                if (!open[x, y]) continue;
+                Vector3 p = MazeChaser.CellCenter(layer, x, y);
+                if (Vector3.Distance(p, spawn) < 15f) continue;
+                if (Vector3.Distance(p, exitPos) < 10f) continue;
+                if (Vector3.Distance(p, generatorPos) < 10f) continue;
+
+                bool close = false;
+                for (int k = 0; k < fuels.Count; k++)
+                    if (fuels[k] != null && Vector3.Distance(p, fuels[k].transform.position) < 30f) { close = true; break; }
+                if (close) continue;
+
+                int openN = 0;
+                if (open[x + 1, y]) openN++;
+                if (open[x - 1, y]) openN++;
+                if (open[x, y + 1]) openN++;
+                if (open[x, y - 1]) openN++;
+                float score = (4 - openN) * 8f + Random.value * 4f;
+                if (score > bestScore) { bestScore = score; bestX = x; bestY = y; bestLayer = layer; }
+            }
+            if (bestX < 0)
+            {
+                for (int i = 0; i < 300 && bestX < 0; i++)
+                {
+                    int x = Random.Range(3, gridW - 3);
+                    int y = Random.Range(3, gridH - 3);
+                    if (!open[x, y]) continue;
+                    bestX = x; bestY = y; bestLayer = (n == 0) ? 0 : 1;
+                }
+            }
+            if (bestX >= 0)
+                fuels.Add(MazeFuel.Create(fuelRoot, bestLayer, bestX, bestY, n));
+        }
+    }
+
+    void StartPower()
+    {
+        powerTimer = PowerDuration;
+        ApplyPowerState(true, true);
+        Debug.Log("[Power] 发电机启动 · 已用 " + fuelUsed + "/2 桶");
+    }
+
+    void ApplyPowerState(bool on, bool announce)
+    {
+        powerOn = on;
+        power.Apply(on);
+
+        float sight = on ? SightRangeLit : SightRangeDark;
+        for (int i = 0; i < chasers.Count; i++)
+            if (chasers[i] != null) chasers[i].SetSightRange(sight);
+
+        if (generatorBulbMat != null)
+        {
+            Color c = on ? new Color(0.30f, 1f, 0.45f) : new Color(0.85f, 0.22f, 0.16f);
+            generatorBulbMat.color = c;
+            if (generatorBulbMat.HasProperty("_Color")) generatorBulbMat.SetColor("_Color", c);
+            if (generatorBulbMat.HasProperty("_EmissionColor"))
+            {
+                generatorBulbMat.EnableKeyword("_EMISSION");
+                generatorBulbMat.SetColor("_EmissionColor", c * (on ? 1.7f : 0.7f));
+            }
+        }
+
+        if (announce)
+        {
+            if (on)
+            {
+                ShowSkillToast("供电恢复 · " + Mathf.RoundToInt(PowerDuration) + " 秒 · 它也能看得更远了", 2.4f);
+                WakeChasersFromGenerator();
+            }
+            else
+            {
+                ShowSkillToast("备用电源耗尽 · 灯又灭了", 2.0f);
+            }
+        }
+    }
+
+    void WakeChasersFromGenerator()
+    {
+        for (int i = 0; i < chasers.Count; i++)
+        {
+            MazeChaser c = chasers[i];
+            if (c != null && Vector3.Distance(c.transform.position, generatorPos) < 16f)
+                c.HearNoise(generatorPos, 3f);
+        }
+    }
+
+    void UpdatePowerSystem(float dt)
+    {
+        if (!IsPlaying || player == null) return;
+
+        Vector3 pp = player.transform.position;
+
+        if (powerOn)
+        {
+            powerTimer -= dt;
+            if (powerTimer <= 0f)
+            {
+                powerTimer = 0f;
+                ApplyPowerState(false, true);
+            }
+        }
+
+        generatorProgress = Mathf.Clamp01(generatorHold / GeneratorHoldSeconds);
+
+        float gd = Vector3.Distance(pp, generatorPos);
+        nearGenerator = gd < GeneratorInteractRadius && Mathf.Abs(pp.y - generatorPos.y) < 2.4f;
+
+        // 燃料拾取
+        nearFuel = null;
+        float best = FuelPickupRadius * FuelPickupRadius;
+        for (int i = 0; i < fuels.Count; i++)
+        {
+            MazeFuel f = fuels[i];
+            if (f == null) continue;
+            Vector3 fp = f.transform.position;
+            float dx = fp.x - pp.x;
+            float dz = fp.z - pp.z;
+            float d2 = dx * dx + dz * dz;
+            if (d2 < best && Mathf.Abs(fp.y - pp.y) < 1.9f) { best = d2; nearFuel = f; }
+        }
+
+        bool fFree = !doorFocus && trapNear == null;
+
+        if (nearFuel != null && fFree && Input.GetKeyDown(KeyCode.F))
+        {
+            if (fuelCarried > 0)
+            {
+                ShowSkillToast("身上已经有一桶了", 1.3f);
+            }
+            else
+            {
+                fuelCarried = 1;
+                ShowSkillToast("拾取 · 发电机燃料（一次只能带一桶）", 1.7f);
+                fuels.Remove(nearFuel);
+                Destroy(nearFuel.gameObject);
+                nearFuel = null;
+            }
+        }
+
+        // 发电机长按交互
+        bool canStart = nearGenerator && !powerOn && fuelUsed < 2 && fuelCarried > 0 && fFree;
+        if (canStart && Input.GetKey(KeyCode.F))
+        {
+            generatorHold = Mathf.Min(GeneratorHoldSeconds, generatorHold + Time.unscaledDeltaTime);
+            if (generatorHold >= GeneratorHoldSeconds)
+            {
+                generatorHold = 0f;
+                fuelCarried = 0;
+                fuelUsed++;
+                StartPower();
+            }
+        }
+        else
+        {
+            generatorHold = Mathf.Max(0f, generatorHold - Time.unscaledDeltaTime * 5f);
+        }
+
+        if (nearGenerator && !powerOn && fuelUsed < 2 && fuelCarried == 0 && Input.GetKeyDown(KeyCode.F) && fFree)
+            ShowSkillToast("需要一桶燃料才能启动", 1.5f);
     }
 
     void DrawItemBar(float s)
@@ -2976,6 +3353,7 @@ Vector3 PickSpawnCell()
         UpdateTraps();
         UpdateHazards();
         UpdateItems(Time.deltaTime);
+        UpdatePowerSystem(Time.deltaTime);
 
         if (player != null && player.transform.position.y < -3f)
         {
@@ -2984,7 +3362,6 @@ Vector3 PickSpawnCell()
         }
 
 
-        TimeLeft -= Time.deltaTime;
         Elapsed += Time.deltaTime;
         UpdateChaserPressure();
 
@@ -3046,14 +3423,6 @@ Vector3 PickSpawnCell()
             }
         }
 
-        if (TimeLeft <= 0f)
-        {
-            TimeLeft = 0f;
-            IsPlaying = false;
-            HasLost = true;
-            LoseReason = LoseCause.Timeout;
-            if (player != null) player.controllable = false;
-        }
     }
 
     void SetupUI()
@@ -3465,20 +3834,13 @@ Vector3 PickSpawnCell()
 
 
 
-        int secs = Mathf.CeilToInt(Mathf.Max(0f, TimeLeft));
+        int secs = Mathf.FloorToInt(Mathf.Max(0f, Elapsed));
         string clock = (secs / 60).ToString() + ":" + (secs % 60).ToString("00");
 
         Color timeColor = Color.white;
-        if (TimeLeft <= 10f) timeColor = new Color(1f, 0.32f, 0.28f);
-        else if (TimeLeft <= 30f) timeColor = new Color(1f, 0.66f, 0.26f);
-
-        // —— 右上：剩余时间（无底板，纯图标 + 阴影文字） ——
-        bool timeDanger = TimeLeft <= 10f;
-        bool timeWarn = !timeDanger && TimeLeft <= 30f;
-        float timePulse = timeDanger ? 0.5f + 0.5f * Mathf.Sin(Time.time * 7.5f) : 0f;
-        Color timeAccent = timeDanger ? new Color(1f, 0.36f, 0.32f)
-                         : timeWarn ? new Color(1f, 0.72f, 0.3f)
-                                    : timeColor;
+        bool timeDanger = false;
+        float timePulse = 0f;
+        Color timeAccent = timeColor;
 
         float tRight = sw - 40f * s;
         float digW = hudClockSmStyle.CalcSize(new GUIContent("0:00")).x;
@@ -3492,6 +3854,16 @@ Vector3 PickSpawnCell()
         }
         DrawClockIcon(clockIcon, timeAccent);
         HudText(digits, clock, hudClockSmStyle, timeAccent);
+
+        if (powerOn || fuelCarried > 0)
+        {
+            string pwr = powerOn
+                ? "供电 " + Mathf.CeilToInt(Mathf.Max(0f, powerTimer)) + "s"
+                : "燃料 x" + fuelCarried;
+            Color pc = powerOn ? new Color(1f, 0.88f, 0.48f) : new Color(1f, 0.64f, 0.38f);
+            HudText(new Rect(digits.x - 46f * s, digits.y + digits.height + 3f * s, digW + 72f * s, 26f * s),
+                pwr, hudSkillCardStyle, pc);
+        }
 
         // —— 左上：生命 ——
         float hx = 42f * s;
@@ -3702,6 +4074,43 @@ Vector3 PickSpawnCell()
             if (!doorNear.IsOpenTarget && !doorNear.IsJammed && trapNear == null)
                 HudTextEx(new Rect(0f, plateY + plateH + 4f * s, sw, 24f * s),
                     "它靠近时会撞开", hudCenterStyle, new Color(0.55f, 0.9f, 1f), true);
+        }
+
+        if (IsPlaying && nearGenerator && !doorFocus && trapNear == null)
+            DrawGeneratorPrompt(s, bh);
+    }
+
+    void DrawGeneratorPrompt(float s, float bh)
+    {
+        float sw = Screen.width;
+        float plateW = 560f * s;
+        float plateH = 78f * s;
+        float plateX = (sw - plateW) * 0.5f;
+        float plateY = bh * 0.63f;
+
+        Color accent = powerOn ? new Color(1f, 0.82f, 0.36f)
+                      : fuelUsed >= 2 ? new Color(0.68f, 0.68f, 0.68f)
+                      : fuelCarried > 0 ? new Color(0.45f, 1f, 0.6f)
+                      : new Color(1f, 0.62f, 0.42f);
+        Color border = accent; border.a = 0.62f;
+
+        HudBox(new Rect(plateX, plateY, plateW, plateH), 13f * s,
+            new Color(0.03f, 0.05f, 0.05f, 0.72f), border, Mathf.Max(1f, 1.3f * s), true);
+
+        string line = powerOn ? "发电机运行中 · " + Mathf.CeilToInt(Mathf.Max(0f, powerTimer)) + " 秒后断电"
+                    : fuelUsed >= 2 ? "燃料已用尽，它不会再启动了"
+                    : fuelCarried > 0 ? "按住 F 启动备用发电机"
+                    : "需要一桶燃料 · 去找红色的油桶";
+        HudTextEx(new Rect(plateX, plateY + 9f * s, plateW, 30f * s), line, hudCenterStyle, accent, true);
+
+        if (!powerOn && fuelUsed < 2 && fuelCarried > 0)
+        {
+            float bw = plateW - 44f * s;
+            float bx = plateX + 22f * s;
+            float by = plateY + plateH - 27f * s;
+            HudBox(new Rect(bx, by, bw, 10f * s), 5f * s,
+                new Color(0.06f, 0.07f, 0.07f, 0.85f), new Color(1f, 1f, 1f, 0.14f), Mathf.Max(1f, s), false);
+            HudBox(new Rect(bx, by, bw * generatorProgress, 10f * s), 5f * s, accent, Color.clear, 0f, false);
         }
     }
 
