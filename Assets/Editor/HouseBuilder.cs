@@ -182,14 +182,18 @@ public class HouseBuilder
             go.transform.SetParent(root.transform, false);
             go.transform.position = new Vector3(spots[i].x, 2.55f, spots[i].y);
             var l = go.AddComponent<Light>();
-            l.type = LightType.Point;
-            l.range = 14f;
-            l.intensity = 1.6f;
+            // 向下照的 Spot：光锥不朝上，二层楼板下面不会再被这 9 盏灯打亮。
+            l.type = LightType.Spot;
+            l.spotAngle = 160f;
+            l.range = 13f;
+            l.intensity = 1.55f;
             l.color = new Color(1f, 0.93f, 0.82f);
             l.shadows = LightShadows.None;
+            go.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
         }
 
         EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
+        EditorSceneManager.SaveScene(EditorSceneManager.GetActiveScene());
         Debug.Log("[House] interior lighting set");
     }
 

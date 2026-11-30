@@ -14,7 +14,6 @@ public class MazeChaser : MonoBehaviour
     public float moveSpeed = 7.5f;
     public float repathInterval = 0.3f;
     public float turnSpeed = 900f;
-    public float baseY = 0.9f;
 
     // ---------- 感知 / 记忆 ----------
     public float rememberSeconds = 4.5f;
@@ -23,6 +22,8 @@ public class MazeChaser : MonoBehaviour
     /// <summary>时间加压倍率，由 GameManager 每帧写入。</summary>
     public float SpeedScale = 1f;
     public bool SeesPlayer { get; private set; }
+    /// <summary>看见玩家或还记得玩家位置（GameManager 用它决定共享流场追谁）。</summary>
+    public bool Alerted { get { return SeesPlayer || memoryTimer > 0f; } }
     public Vector3 FieldTarget { get { return fieldTarget; } }
 
     Vector3 fieldTarget;
@@ -48,16 +49,61 @@ public class MazeChaser : MonoBehaviour
     // brief pause after bashing a door open
     float doorPause;
 
-    // ---------- 共享 BFS 场（两只追猎者目标都是同一个玩家，共用一张表） ----------
+    // ---------- 共享 BFS 场（两层网格 + 楼梯链接，两只追猎者共用一张图） ----------
     public static int GridW = 33;
     public static int GridH = 33;
     public static float Cell = 2f;
 
-    static bool[,] open;
-    static int[,] dist;
+    public const float GroundY = 0.9f;
+    /// <summary>二层楼板顶面高度（H1）。</summary>
+    public const float UpperFloorTop = 4.2f;
+    public const float UpperY = 5.1f;
+    /// <summary>transform 高于这个高度就按二层算（一层地板 0.9，二层 5.1）。</summary>
+    public const float UpperThreshold = 3.0f;
+
+    static bool[,] open;       // 一层可走格
+    static bool[,] openUpper;  // 二层可走格
+    static bool[,] upperBlockedX; // 二层格到右邻格之间被薄墙挡住
+    static bool[,] upperBlockedY; // 二层格到上邻格之间被薄墙挡住
+    static int[] distAll;      // 两层复合距离场（含楼梯虚节点）
     static float nextRebuild;
     static readonly int[] DX = { 1, -1, 0, 0 };
     static readonly int[] DY = { 0, 0, 1, -1 };
+
+    static readonly int CellCount = GridW * GridH;
+    static readonly int LinkNodeBase = CellCount * 2;
+
+    /// <summary>
+    /// 楼梯链接：地面格连通二层格。中间放 3 个虚节点，让 BFS 知道上下楼不是一步。
+    /// 格心坐标：S 梯 (22,12) 通 (22,8)，N 梯 (14,21) 通 (14,24)。
+    /// </summary>
+    struct StairLink
+    {
+        public int gx, gy, ux, uy;
+        public Vector3 gBase, uTop, gLand, uLand;
+    }
+
+    static readonly StairLink[] Links =
+    {
+        new StairLink
+        {
+            gx = 22, gy = 12, ux = 22, uy = 8,
+            gBase = new Vector3(45f, GroundY, 24.5f),
+            uTop  = new Vector3(45f, UpperY, 18.1f),
+            gLand = new Vector3(45f, GroundY, 25f),
+            uLand = new Vector3(45f, UpperY, 17f),
+        },
+        new StairLink
+        {
+            gx = 14, gy = 21, ux = 14, uy = 24,
+            gBase = new Vector3(29f, GroundY, 42.4f),
+            uTop  = new Vector3(29f, UpperY, 47.9f),
+            gLand = new Vector3(29f, GroundY, 43f),
+            uLand = new Vector3(29f, UpperY, 49f),
+        },
+    };
+
+    static int TotalNodes { get { return LinkNodeBase + Links.Length * 3; } }
 
     // ---------- 视觉 ----------
     Transform ringT;
@@ -82,15 +128,33 @@ public class MazeChaser : MonoBehaviour
     // =====================================================================
     public static Vector3 CellCenter(int x, int y)
     {
-        return new Vector3(x * Cell + Cell * 0.5f, 0.9f, y * Cell + Cell * 0.5f);
+        return CellCenter(0, x, y);
     }
 
+    public static Vector3 CellCenter(int layer, int x, int y)
+    {
+        return new Vector3(x * Cell + Cell * 0.5f, FloorY(layer), y * Cell + Cell * 0.5f);
+    }
+
+    public static float FloorY(int layer) { return layer == 0 ? GroundY : UpperY; }
+
+    public static int LayerOf(float y) { return y > UpperThreshold ? 1 : 0; }
+
+    static int Node(int layer, int x, int y) { return layer * CellCount + x * GridH + y; }
+
+    static bool[,] GridOf(int layer) { EnsureGrid(); return layer == 0 ? open : openUpper; }
+
     public static bool WorldToCell(Vector3 p, out int x, out int y)
+    {
+        return WorldToCell(LayerOf(p.y), p, out x, out y);
+    }
+
+    public static bool WorldToCell(int layer, Vector3 p, out int x, out int y)
     {
         EnsureGrid();
         x = Mathf.Clamp(Mathf.RoundToInt((p.x - Cell * 0.5f) / Cell), 0, GridW - 1);
         y = Mathf.Clamp(Mathf.RoundToInt((p.z - Cell * 0.5f) / Cell), 0, GridH - 1);
-        return open[x, y];
+        return GridOf(layer)[x, y];
     }
 
     static void EnsureGrid()
@@ -105,8 +169,55 @@ public class MazeChaser : MonoBehaviour
                 open[x, y] = !BlockedAt(new Vector3(p.x, 1.15f, p.z), 0.45f);
             }
         }
-        dist = new int[GridW, GridH];
+
+        // 二层只认 UpperFloor 名下的楼板/平台/桥面；一层墙顶已经到 4.2，不能按高度一刀切。
+        openUpper = new bool[GridW, GridH];
+        for (int x = 0; x < GridW; x++)
+        {
+            for (int y = 0; y < GridH; y++)
+            {
+                Vector3 p = new Vector3(x * Cell + Cell * 0.5f, 0f, y * Cell + Cell * 0.5f);
+                bool blocked = BlockedAt(new Vector3(p.x, 5.35f, p.z), 0.42f);
+                bool support = false;
+                if (!blocked)
+                {
+                    RaycastHit[] hits = Physics.RaycastAll(
+                        new Vector3(p.x, 5.3f, p.z), Vector3.down, 1.9f, ~0, QueryTriggerInteraction.Ignore);
+                    for (int i = 0; i < hits.Length; i++)
+                    {
+                        Transform t = hits[i].collider.transform;
+                        if (t.parent == null || t.parent.name != "UpperFloor") continue;
+                        string n = t.name;
+                        if (!(n.StartsWith("Slab") || n == "Platform" || n.StartsWith("Bridge"))) continue;
+                        float hy = hits[i].point.y;
+                        if (hy > 3.75f && hy < 4.35f) { support = true; break; }
+                    }
+                }
+                openUpper[x, y] = !blocked && support;
+            }
+        }
+
+        // 二层的墙大多是 0.3m 薄墙，正好卡在格与格之间；只测格心会漏掉，
+        // 追猎者就会直接穿墙。这里补一层“格边”阻挡（y=5.1 正好在墙身里）。
+        upperBlockedX = new bool[GridW, GridH];
+        upperBlockedY = new bool[GridW, GridH];
+        for (int x = 0; x < GridW; x++)
+        {
+            for (int y = 0; y < GridH; y++)
+            {
+                if (!openUpper[x, y]) continue;
+                if (x < GridW - 1)
+                    upperBlockedX[x, y] = BlockedAt(
+                        new Vector3((x + 1) * Cell, UpperY, y * Cell + Cell * 0.5f), 0.28f);
+                if (y < GridH - 1)
+                    upperBlockedY[x, y] = BlockedAt(
+                        new Vector3(x * Cell + Cell * 0.5f, UpperY, (y + 1) * Cell), 0.28f);
+            }
+        }
+
+        distAll = new int[TotalNodes];
     }
+
     /// <summary>只把静态障碍算作阻挡；玩家与追猎者的 Collider 不算墙。</summary>
     public static bool BlockedAt(Vector3 pos, float radius)
     {
@@ -124,18 +235,34 @@ public class MazeChaser : MonoBehaviour
         return false;
     }
 
+    // 两层共用的“能不能从 (x,y) 迈到 (nx,ny)”判断。
+    // 一层墙是整格，直接看 open；二层墙多在格边，额外看 upperBlockedX/Y。
+    static bool CanStep(int layer, int x, int y, int nx, int ny)
+    {
+        if (nx < 0 || ny < 0 || nx >= GridW || ny >= GridH) return false;
+        if (layer == 0) return open[nx, ny];
+        if (!openUpper[nx, ny]) return false;
+        if (nx == x + 1) return !upperBlockedX[x, y];
+        if (nx == x - 1) return !upperBlockedX[nx, y];
+        if (ny == y + 1) return !upperBlockedY[x, y];
+        if (ny == y - 1) return !upperBlockedY[x, ny];
+        return false;
+    }
+
     /// <summary>静态可走格表（33×33、cell=2），首次访问时扫描场景。</summary>
     public static bool[,] OpenGrid
     {
         get { EnsureGrid(); return open; }
     }
 
-
     /// <summary>地图被打环修改后调用：清掉静态网格缓存，下次访问重新扫描。</summary>
     public static void ResetGrid()
     {
         open = null;
-        dist = null;
+        openUpper = null;
+        upperBlockedX = null;
+        upperBlockedY = null;
+        distAll = null;
         nextRebuild = 0f;
     }
 
@@ -147,61 +274,111 @@ public class MazeChaser : MonoBehaviour
         RebuildField(targetPos);
     }
 
+    static bool NearestOpen(int layer, int tx, int ty, out int bx, out int by)
+    {
+        bool[,] grid = layer == 0 ? open : openUpper;
+        int best = int.MaxValue;
+        bx = tx;
+        by = ty;
+        for (int r = 1; r <= 6; r++)
+        {
+            for (int dx = -r; dx <= r; dx++)
+            {
+                for (int dy = -r; dy <= r; dy++)
+                {
+                    int nx = tx + dx;
+                    int ny = ty + dy;
+                    if (nx < 0 || ny < 0 || nx >= GridW || ny >= GridH) continue;
+                    if (!grid[nx, ny]) continue;
+                    int d2 = dx * dx + dy * dy;
+                    if (d2 < best) { best = d2; bx = nx; by = ny; }
+                }
+            }
+            if (best != int.MaxValue) break;
+        }
+        return best != int.MaxValue;
+    }
+
+    /// <summary>
+    /// 从目标所在层做 BFS，铺满两层复合图。楼梯用 3 个虚节点连接；走到楼梯格且
+    /// 虚节点更近时，FollowPath 会切到 BeginClimb。
+    /// </summary>
     public static void RebuildField(Vector3 targetPos)
     {
         EnsureGrid();
-
+        int tl = LayerOf(targetPos.y);
         int tx, ty;
-        bool ok = WorldToCell(targetPos, out tx, out ty);
-        if (!ok)
+        bool ok = WorldToCell(tl, targetPos, out tx, out ty);
+        if (!ok && !NearestOpen(tl, tx, ty, out tx, out ty))
         {
-            // 目标格被墙占了（理论上不该发生），找最近的开格
-            int best = int.MaxValue;
-            int bx = tx, by = ty;
-            for (int r = 1; r <= 4; r++)
-            {
-                for (int dx = -r; dx <= r; dx++)
-                {
-                    for (int dy = -r; dy <= r; dy++)
-                    {
-                        int nx = tx + dx;
-                        int ny = ty + dy;
-                        if (nx < 0 || ny < 0 || nx >= GridW || ny >= GridH) continue;
-                        if (!open[nx, ny]) continue;
-                        int d2 = dx * dx + dy * dy;
-                        if (d2 < best) { best = d2; bx = nx; by = ny; }
-                    }
-                }
-                if (best != int.MaxValue) break;
-            }
-            tx = bx; ty = by;
+            tl = 0;
+            if (!WorldToCell(tl, targetPos, out tx, out ty) && !NearestOpen(tl, tx, ty, out tx, out ty)) return;
         }
 
-        for (int x = 0; x < GridW; x++)
-            for (int y = 0; y < GridH; y++)
-                dist[x, y] = -1;
+        for (int i = 0; i < distAll.Length; i++) distAll[i] = -1;
 
         Queue<int> q = new Queue<int>();
-        dist[tx, ty] = 0;
-        q.Enqueue(tx * GridH + ty);
+        int start = Node(tl, tx, ty);
+        distAll[start] = 0;
+        q.Enqueue(start);
+
         while (q.Count > 0)
         {
             int id = q.Dequeue();
-            int cx = id / GridH;
-            int cy = id % GridH;
-            for (int i = 0; i < 4; i++)
+            int d = distAll[id];
+
+            if (id < LinkNodeBase)
             {
-                int nx = cx + DX[i];
-                int ny = cy + DY[i];
-                if (nx < 0 || ny < 0 || nx >= GridW || ny >= GridH) continue;
-                if (!open[nx, ny]) continue;
-                if (dist[nx, ny] >= 0) continue;
-                dist[nx, ny] = dist[cx, cy] + 1;
-                q.Enqueue(nx * GridH + ny);
+                int layer = id / CellCount;
+                int rem = id - layer * CellCount;
+                int cx = rem / GridH;
+                int cy = rem % GridH;
+                for (int i = 0; i < 4; i++)
+                {
+                    int nx = cx + DX[i];
+                    int ny = cy + DY[i];
+                    if (!CanStep(layer, cx, cy, nx, ny)) continue;
+                    int nid = Node(layer, nx, ny);
+                    if (distAll[nid] >= 0) continue;
+                    distAll[nid] = d + 1;
+                    q.Enqueue(nid);
+                }
+                for (int i = 0; i < Links.Length; i++)
+                {
+                    int v = -1;
+                    if (layer == 0 && cx == Links[i].gx && cy == Links[i].gy) v = LinkNodeBase + i * 3;
+                    else if (layer == 1 && cx == Links[i].ux && cy == Links[i].uy) v = LinkNodeBase + i * 3 + 2;
+                    if (v < 0 || distAll[v] >= 0) continue;
+                    distAll[v] = d + 1;
+                    q.Enqueue(v);
+                }
+            }
+            else
+            {
+                int vi = id - LinkNodeBase;
+                int li = vi / 3;
+                int k = vi - li * 3;
+                int a, b;
+                if (k == 0)
+                {
+                    a = LinkNodeBase + li * 3 + 1;
+                    b = Node(0, Links[li].gx, Links[li].gy);
+                }
+                else if (k == 1)
+                {
+                    a = LinkNodeBase + li * 3;
+                    b = LinkNodeBase + li * 3 + 2;
+                }
+                else
+                {
+                    a = LinkNodeBase + li * 3 + 1;
+                    b = Node(1, Links[li].ux, Links[li].uy);
+                }
+                if (distAll[a] < 0) { distAll[a] = d + 1; q.Enqueue(a); }
+                if (distAll[b] < 0) { distAll[b] = d + 1; q.Enqueue(b); }
             }
         }
     }
-
     // =====================================================================
     // 生成
     // =====================================================================
@@ -209,7 +386,7 @@ public class MazeChaser : MonoBehaviour
     {
         GameObject go = new GameObject("Chaser");
         go.transform.SetParent(parent, false);
-        go.transform.position = new Vector3(pos.x, 0.9f, pos.z);
+        go.transform.position = new Vector3(pos.x, GroundY, pos.z);
         MazeChaser c = go.AddComponent<MazeChaser>();
         c.target = target;
         c.game = game;
@@ -296,6 +473,13 @@ public class MazeChaser : MonoBehaviour
         // 视野差分：只有真的看见逃生者时，眼睛才冒红光
         UpdateSense(dt);
 
+        // 上下楼：沿楼梯折线走，走完自动切到另一层
+        if (climbLink >= 0)
+        {
+            UpdateClimb(dt);
+            return;
+        }
+
         // 攻击起手：不站定，继续向前压；降速 + 转向变钝，给逃生者横向闪避的空间
         if (strikePending)
         {
@@ -374,44 +558,71 @@ public class MazeChaser : MonoBehaviour
     }
 
 
+    // ---------- 上下楼 ----------
+    int climbLink = -1;
+    Vector3[] climbPath;
+    float climbDist;
+    float climbLen;
+    const float ClimbSpeed = 5.0f;
+    public bool IsClimbing { get { return climbLink >= 0; } }
+
     /// <summary>
     /// 沿流场朝玩家移动。speedScale 用来在挥砍时降速，turnLimit 是每秒最大转向角度。
+    /// 两层共用一个复合距离场；走到楼梯端点且虚节点更近时，切到上下楼状态。
     /// </summary>
-void FollowPath(float dt, float speedScale, float turnLimit)
+    void FollowPath(float dt, float speedScale, float turnLimit)
     {
-        Vector3 goal = fieldTarget;
+        int layer = LayerOf(transform.position.y);
         int cx, cy;
-        bool inOpen = WorldToCell(transform.position, out cx, out cy);
+        bool inOpen = WorldToCell(layer, transform.position, out cx, out cy);
+        int myNode = Node(layer, cx, cy);
+        int myDist = distAll != null ? distAll[myNode] : -1;
+
+        int bestNode = myNode;
+        int bestDist = myDist;
+        int bx = cx, by = cy;
+
+        if (inOpen && myDist > 0)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                int nx = cx + DX[i];
+                int ny = cy + DY[i];
+                if (!CanStep(layer, cx, cy, nx, ny)) continue;
+                int nid = Node(layer, nx, ny);
+                int d = distAll[nid];
+                if (d >= 0 && d < bestDist) { bestDist = d; bestNode = nid; bx = nx; by = ny; }
+            }
+            for (int i = 0; i < Links.Length; i++)
+            {
+                int v = -1;
+                if (layer == 0 && cx == Links[i].gx && cy == Links[i].gy) v = LinkNodeBase + i * 3;
+                else if (layer == 1 && cx == Links[i].ux && cy == Links[i].uy) v = LinkNodeBase + i * 3 + 2;
+                if (v < 0) continue;
+                int d = distAll[v];
+                if (d >= 0 && d < bestDist) { bestDist = d; bestNode = v; }
+            }
+        }
+
+        if (bestNode >= LinkNodeBase)
+        {
+            BeginClimb((bestNode - LinkNodeBase) / 3, layer == 0);
+            return;
+        }
 
         Vector3 waypoint;
-        int myDist;
-        if (!inOpen || dist == null)
+        if (!inOpen || myDist < 0)
         {
-            waypoint = goal;                     // 掉进墙里就直线硬走
+            // 被挤进墙里/站在不可走格：先回最近的可走格，别对着正上方的玩家原地打转。
+            int rx, ry;
+            waypoint = NearestOpen(layer, cx, cy, out rx, out ry)
+                ? CellCenter(layer, rx, ry)
+                : fieldTarget;
         }
+        else if (myDist == 0 || bestNode == myNode)
+            waypoint = fieldTarget;
         else
-        {
-            myDist = dist[cx, cy];
-            if (myDist < 0 || myDist <= 1)
-            {
-                waypoint = goal;                 // 同格/邻格，或流场没铺到：直接冲目标点
-            }
-            else
-            {
-                int bestD = myDist;
-                int bx = cx, by = cy;
-                for (int i = 0; i < 4; i++)
-                {
-                    int nx = cx + DX[i];
-                    int ny = cy + DY[i];
-                    if (nx < 0 || ny < 0 || nx >= GridW || ny >= GridH) continue;
-                    if (!open[nx, ny]) continue;
-                    int d = dist[nx, ny];
-                    if (d >= 0 && d < bestD) { bestD = d; bx = nx; by = ny; }
-                }
-                waypoint = (bestD < myDist) ? CellCenter(bx, by) : CellCenter(cx, cy);
-            }
-        }
+            waypoint = CellCenter(layer, bx, by);
 
         Vector3 dir = waypoint - transform.position;
         dir.y = 0f;
@@ -423,7 +634,7 @@ void FollowPath(float dt, float speedScale, float turnLimit)
             float boost = 1f + 0.15f * Mathf.Clamp01(seenBoost / SeenBoostTime);
             float spd = moveSpeed * SpeedScale * pursue * boost * speedScale;
             Vector3 next = transform.position + dir * spd * dt;
-            next.y = baseY + Mathf.Sin(Time.time * 6f + bobPhase) * 0.04f;
+            next.y = FloorY(layer) + Mathf.Sin(Time.time * 6f + bobPhase) * 0.04f;
             transform.position = next;
 
             Quaternion look = Quaternion.LookRotation(dir, Vector3.up);
@@ -433,10 +644,67 @@ void FollowPath(float dt, float speedScale, float turnLimit)
         if (ringT != null) ringT.Rotate(0f, 40f * dt, 0f, Space.Self);
     }
 
+    void BeginClimb(int linkIndex, bool goingUp)
+    {
+        StairLink L = Links[linkIndex];
+        Vector3 from = transform.position;
+        climbPath = goingUp
+            ? new[] { from, L.gBase, L.uTop, L.uLand }
+            : new[] { from, L.uTop, L.gBase, L.gLand };
+        climbLen = 0f;
+        for (int i = 1; i < climbPath.Length; i++)
+            climbLen += Vector3.Distance(climbPath[i - 1], climbPath[i]);
+        climbDist = 0f;
+        climbLink = linkIndex;
+    }
+
+    void UpdateClimb(float dt)
+    {
+        climbDist += ClimbSpeed * dt;
+        Vector3 pos = SampleClimb(climbDist);
+        Vector3 dir = pos - transform.position;
+        dir.y = 0f;
+        transform.position = pos;
+        if (dir.sqrMagnitude > 0.0001f)
+        {
+            Quaternion look = Quaternion.LookRotation(dir.normalized, Vector3.up);
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, look, 720f * dt);
+        }
+        if (climbDist >= climbLen)
+        {
+            transform.position = climbPath[climbPath.Length - 1];
+            climbLink = -1;
+            climbPath = null;
+        }
+        if (ringT != null) ringT.Rotate(0f, 120f * dt, 0f, Space.Self);
+    }
+
+    Vector3 SampleClimb(float d)
+    {
+        for (int i = 1; i < climbPath.Length; i++)
+        {
+            float seg = Vector3.Distance(climbPath[i - 1], climbPath[i]);
+            if (d <= seg)
+                return Vector3.Lerp(climbPath[i - 1], climbPath[i], seg < 0.0001f ? 1f : d / seg);
+            d -= seg;
+        }
+        return climbPath[climbPath.Length - 1];
+    }
+
+    void CancelClimb()
+    {
+        if (climbLink < 0) return;
+        transform.position = climbDist < climbLen * 0.5f
+            ? climbPath[0]
+            : climbPath[climbPath.Length - 1];
+        climbLink = -1;
+        climbPath = null;
+    }
+
     /// <summary>起手：先挥刀，刀真正落下的那一拍才结算伤害。</summary>
     public bool BeginStrike()
     {
-        if (rig == null || strikePending || IsStunned || IsSnared) return false;
+        if (rig == null || strikePending || IsStunned || IsSnared || IsClimbing) return false;
         if (rig.IsAttacking) return false;
         strikePending = true;
         strikeTimer = rig.AttackImpactDelay;
@@ -457,6 +725,7 @@ void FollowPath(float dt, float speedScale, float turnLimit)
         if (seconds <= 0f) return;
         strikePending = false;
         strikeTimer = 0f;
+        CancelClimb();
         snareTimer = seconds;
         snareTotal = Mathf.Max(0.01f, seconds);
         snareAnchor = transform.position;
@@ -474,6 +743,7 @@ void FollowPath(float dt, float speedScale, float turnLimit)
     {
         strikePending = false;
         strikeTimer = 0f;
+        CancelClimb();
         float tail = 0f;
         if (rig != null)
         {
@@ -582,7 +852,7 @@ void FollowPath(float dt, float speedScale, float turnLimit)
     {
         if (IsStunned || IsSnared) return;
         if (memorySeconds <= 0f) return;
-        lastKnown = new Vector3(pos.x, 0.9f, pos.z);
+        lastKnown = new Vector3(pos.x, pos.y > UpperThreshold ? UpperY : GroundY, pos.z);
         fieldTarget = lastKnown;
         memoryTimer = Mathf.Max(memoryTimer, memorySeconds);
         lostTimer = 0f;
@@ -597,7 +867,13 @@ void FollowPath(float dt, float speedScale, float turnLimit)
         if (pc != null && pc.IsSilent) return false;
         bool sprint = pc != null && pc.IsSprinting;
         float radius = sprint ? hearSprintRadius : hearWalkRadius;
-        return FlatDist(transform.position, target.position) <= radius;
+        // 跨层不再一刀切静音：隔一层楼板/楼板洞仍听得到，但半径打七折。
+        int myLayer = LayerOf(transform.position.y);
+        int tgLayer = LayerOf(target.position.y);
+        bool cross = myLayer != tgLayer;
+        float r = cross ? radius * 0.7f : radius;
+        if (cross && Mathf.Abs(target.position.y - transform.position.y) > 6.5f) return false;
+        return FlatDist(transform.position, target.position) <= r;
     }
 
     static float FlatDist(Vector3 a, Vector3 b)
@@ -609,20 +885,21 @@ void FollowPath(float dt, float speedScale, float turnLimit)
 
     Vector3 PickWanderCell(Vector3 around, int minCells, int maxCells)
     {
-        bool[,] grid = OpenGrid;
+        int layer = LayerOf(transform.position.y);
+        bool[,] grid = layer == 0 ? open : openUpper;
         int ax, ay;
-        WorldToCell(around, out ax, out ay);
+        WorldToCell(layer, around, out ax, out ay);
         for (int tries = 0; tries < 24; tries++)
         {
             int r = Random.Range(minCells, maxCells + 1);
             int cx = Mathf.Clamp(ax + Random.Range(-r, r + 1), 0, GridW - 1);
             int cy = Mathf.Clamp(ay + Random.Range(-r, r + 1), 0, GridH - 1);
             if (!grid[cx, cy]) continue;
-            Vector3 p = CellCenter(cx, cy);
+            Vector3 p = CellCenter(layer, cx, cy);
             if (FlatDist(p, transform.position) < 2.5f) continue;
             return p;
         }
-        return CellCenter(ax, ay);
+        return CellCenter(layer, ax, ay);
     }
 
     /// <summary>每局开始时放到新位置，清掉暂停/动画状态。</summary>
@@ -633,8 +910,10 @@ public void ResetTo(Vector3 pos)
         snareTimer = 0f;
         strikePending = false;
         strikeTimer = 0f;
+        climbLink = -1;
+        climbPath = null;
         if (snareT != null) snareT.gameObject.SetActive(false);
-        transform.position = new Vector3(pos.x, 0.9f, pos.z);
+        transform.position = new Vector3(pos.x, GroundY, pos.z);
         transform.rotation = Quaternion.identity;
         if (rig != null)
         {

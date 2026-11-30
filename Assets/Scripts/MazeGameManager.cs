@@ -23,7 +23,7 @@ public class MazeGameManager : MonoBehaviour
     public bool useBraidMaze = false;
     [Tooltip("墙顶高度，必须与场景里墙的实际高度一致")]
     public float roofHeight = 2.5f;
-    private const float RoofBatteryY = 3.75f; // 二层楼板顶面 3.0 + 电池悬浮 0.75
+    private const float RoofBatteryY = 4.95f; // 二层楼板顶面 4.2 + 电池悬浮 0.75
 
     public int gridW = 33;
     public int gridH = 33;
@@ -414,7 +414,6 @@ Vector3 PickSpawnCell()
     }
 
 
-    // ===== 出口光效：绿色高光柱，越出墙顶，远处即可看见 =====
     // ===== 出口光效：贴地一圈淡绿光晕，不挡视野、不立柱子 =====
     void BuildExitFx()
     {
@@ -456,9 +455,11 @@ Vector3 PickSpawnCell()
         Light lamp = lampGo.AddComponent<Light>();
         lamp.type = LightType.Point;
         lamp.color = green;
-        lamp.range = 8f;
+        // 出口常刷在二层楼板下面：点光必须投影，否则会直接穿过 3.9m 净空的楼板照亮楼上。
+        lamp.range = 6.5f;
         lamp.intensity = 0.9f;
-        lamp.shadows = LightShadows.None;
+        lamp.shadows = LightShadows.Hard;
+        lamp.shadowBias = 0.05f;
 
         exitFx = fx;
     }
@@ -920,6 +921,7 @@ Vector3 PickSpawnCell()
             {
                 MazeChaser ch = chasers[c];
                 if (ch == null) continue;
+                if (Mathf.Abs(ch.transform.position.y - d.transform.position.y) > 2.2f) continue;
                 float dx = ch.transform.position.x - d.transform.position.x;
                 float dz = ch.transform.position.z - d.transform.position.z;
                 if (dx * dx + dz * dz > 2.2f * 2.2f) continue;
@@ -927,13 +929,7 @@ Vector3 PickSpawnCell()
             }
         }
 
-        // 门都在一层；上了二层就不再抢 F。
-        if (pp.y > 2.0f)
-        {
-            doorKeyActive = false;
-            doorKeyTimer = 0f;
-            return;
-        }
+        // 一层、二层都有门：下面按门与玩家的垂直距离筛选，隔层不会抢 F。
 
         float best = doorInteractRadius * doorInteractRadius;
         for (int i = 0; i < MazeDoor.All.Count; i++)
@@ -941,6 +937,7 @@ Vector3 PickSpawnCell()
             MazeDoor d = MazeDoor.All[i];
             if (d == null) continue;
             Vector3 fp = d.FocusPoint;
+            if (Mathf.Abs(fp.y - pp.y) > 2.2f) continue;
             float dx = fp.x - pp.x;
             float dz = fp.z - pp.z;
             float d2 = dx * dx + dz * dz;
@@ -1007,7 +1004,7 @@ Vector3 PickSpawnCell()
         int[,] fromSpawn = BuildDistanceFrom(sx, sy);
         int ex = Mathf.Clamp(Mathf.RoundToInt((exitPos.x - cell * 0.5f) / cell), 0, gridW - 1);
         int ey = Mathf.Clamp(Mathf.RoundToInt((exitPos.z - cell * 0.5f) / cell), 0, gridH - 1);
-        int want = Mathf.Max(1, trapCount);
+        int want = Mathf.Max(1, trapCount - 3);
 
         // 追猎者真正会走的路：以它出生点为源再做一张距离场。
         // 门是房间唯一的出入口，把陷阱铺在门外的走廊格上，它每进一次房间就得过一次。
@@ -1028,6 +1025,7 @@ Vector3 PickSpawnCell()
         {
             MazeDoor d = MazeDoor.All[i];
             if (d == null) continue;
+            if (d.transform.position.y > 2f) continue; // 二层门不在一层铺陷阱
             int cx = d.corridorX, cy = d.corridorY;
             if (cx < 1 || cy < 1 || cx >= gridW - 1 || cy >= gridH - 1) continue;
             if (!open[cx, cy]) continue;
@@ -1035,6 +1033,20 @@ Vector3 PickSpawnCell()
             if (Vector3.Distance(CellCenter(cx, cy), spawnPos) < 10f) continue;
             if (Vector3.Distance(CellCenter(cx, cy), exitPos) < 8f) continue;
             Vector2Int v = new Vector2Int(cx, cy);
+            if (!doorCand.Contains(v)) doorCand.Add(v);
+        }
+
+        // 中央保留室的四个咽喉：地面陷阱优先铺在开口外侧。
+        Vector2Int[] keepChokes = {
+            new Vector2Int(16, 13), new Vector2Int(16, 19),
+            new Vector2Int(13, 16), new Vector2Int(19, 16)
+        };
+        for (int i = 0; i < keepChokes.Length; i++)
+        {
+            Vector2Int v = keepChokes[i];
+            if (!open[v.x, v.y] || fromSpawn[v.x, v.y] < 0) continue;
+            if (Vector3.Distance(CellCenter(v.x, v.y), spawnPos) < 10f) continue;
+            if (Vector3.Distance(CellCenter(v.x, v.y), exitPos) < 8f) continue;
             if (!doorCand.Contains(v)) doorCand.Add(v);
         }
 
@@ -1130,6 +1142,16 @@ Vector3 PickSpawnCell()
         if (picked.Count < want) PickFrom(corridorCand, false);
         if (picked.Count < want) PickFrom(broadCand, false);
 
+        // 二层固定陷阱：两梯顶 + 平台南口，追猎者上下楼都得踩。
+        Vector2Int[] upperSpots = {
+            new Vector2Int(22, 8), new Vector2Int(14, 24), new Vector2Int(16, 15)
+        };
+        for (int i = 0; i < upperSpots.Length; i++)
+        {
+            Vector3 up = MazeChaser.CellCenter(1, upperSpots[i].x, upperSpots[i].y);
+            traps.Add(MazeTrap.Create(root.transform, new Vector3(up.x, 0f, up.z), traps.Count, 4.2f));
+        }
+
         float minPair = -1f;
         for (int i = 0; i < traps.Count; i++)
         {
@@ -1164,7 +1186,7 @@ Vector3 PickSpawnCell()
             float dx = t.Pos.x - pp.x;
             float dz = t.Pos.z - pp.z;
             float d2 = dx * dx + dz * dz;
-            if (d2 <= best)
+            if (d2 <= best && Mathf.Abs(t.Pos.y - pp.y) <= 1.6f)
             {
                 best = d2;
                 trapNear = t;
@@ -1224,6 +1246,7 @@ Vector3 PickSpawnCell()
         {
             MazeChaser ch = chasers[i];
             if (ch == null) continue;
+            if (Mathf.Abs(ch.transform.position.y - pos.y) > 2.0f) continue;
             float dx = ch.transform.position.x - pos.x;
             float dz = ch.transform.position.z - pos.z;
             if (dx * dx + dz * dz <= r2) ch.HearNoise(pos, 1.8f);
@@ -1248,6 +1271,7 @@ Vector3 PickSpawnCell()
                 // 已经被电晕、或正被别的陷阱锁住的追猎者不触发新陷阱，避免白白浪费一座。
                 if (ch.IsStunned || ch.IsSnared) continue;
 
+                if (Mathf.Abs(ch.transform.position.y - t.Pos.y) > 1.6f) continue;
                 float dx = ch.transform.position.x - t.Pos.x;
                 float dz = ch.transform.position.z - t.Pos.z;
                 if (dx * dx + dz * dz > triggerR2) continue;
@@ -1906,7 +1930,7 @@ Vector3 PickSpawnCell()
 
     Vector3 CellCenter(int x, int y)
     {
-        return new Vector3(x * cell + cell * 0.5f, 0.9f, y * cell + cell * 0.5f);
+        return new Vector3(x * cell + cell * 0.5f, MazeChaser.GroundY, y * cell + cell * 0.5f);
     }
 
     // 传送门移除后的坠落兜底：把玩家放回最近的可走格，别再靠传送门。
@@ -2020,7 +2044,15 @@ Vector3 PickSpawnCell()
                 }
             }
 
-            MazeChaser.RebuildFieldIfNeeded(chasers.Count > 0 ? chasers[0].FieldTarget : pp);
+            Vector3 fieldGoal = pp;
+            bool haveAlert = false;
+            for (int i = 0; i < chasers.Count; i++)
+            {
+                MazeChaser mc = chasers[i];
+                if (mc != null && mc.Alerted) { fieldGoal = mc.FieldTarget; haveAlert = true; break; }
+            }
+            if (!haveAlert && chasers.Count > 0) fieldGoal = chasers[0].FieldTarget;
+            MazeChaser.RebuildFieldIfNeeded(fieldGoal);
             ChaseCheck(pp);
 
             if (IsPlaying && exitMarker != null && Vector3.Distance(pp, exitPos) < 1.4f)

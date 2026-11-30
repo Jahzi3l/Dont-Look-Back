@@ -50,11 +50,11 @@ public class MazeTrap : MonoBehaviour
     Color coreBase;
     Color ringEmitBase;
 
-    public static MazeTrap Create(Transform parent, Vector3 pos, int index)
+    public static MazeTrap Create(Transform parent, Vector3 pos, int index, float floorY = 0f)
     {
         GameObject go = new GameObject("Trap_" + index);
         go.transform.SetParent(parent, false);
-        go.transform.position = new Vector3(pos.x, 0.02f, pos.z);
+        go.transform.position = new Vector3(pos.x, floorY + 0.02f, pos.z);
         go.transform.rotation = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
 
         MazeTrap trap = go.AddComponent<MazeTrap>();

@@ -1,16 +1,17 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 
-// 把一层重做成「回字形走廊 + 8 个房间 + 中央大厅」，走廊与房间之间各留一个门洞，
-// 门洞靠走廊一侧放一扇可开关的门。二层回字形楼板与南侧楼梯保留。
+// 一层：回字形走廊 + 8 个房间 + 16 扇联动门；
+// 二层：8 间房 + 4m 回廊 + 8 扇门 + 中央平台/三桥/双梯，整层封顶。
+// 层高 H1=H2=4.2（两层净高都是 3.9）；南梯移到 x=45 的两房夹缝，完全避开南桥，北梯 x=29，两梯都 16 级。
 public class RoomCorridorBuilder
 {
     const int N = 33;
     const float CELL = 2f;
-    const float H1 = 3f;
+    const float H1 = 4.2f;
     const float SLAB = 0.3f;
-    const float H2 = 3f;
+    const float H2 = 4.2f;
     const float RAIL = 1.1f;
 
     const string MatDir = "Assets/Materials";
@@ -22,6 +23,16 @@ public class RoomCorridorBuilder
         public int corridorX, corridorY;
         public int roomX, roomY;
         public Vector3 dir; // 门洞格 -> 走廊
+    }
+
+    class UpperDoorSpec
+    {
+        public string name;
+        public float x, z;
+        public Vector3 dir; // 门洞 -> 回廊
+        public int cellX, cellY;
+        public int corridorX, corridorY;
+        public int roomX, roomY;
     }
 
     [MenuItem("Tools/House/3 生成房间走廊 + 门")]
@@ -67,7 +78,7 @@ public class RoomCorridorBuilder
             {
                 if (!solid[x, y]) continue;
                 bool border = (x == 0 || y == 0 || x == N - 1 || y == N - 1);
-                float h = border ? (H1 + H2) : H1;
+                float h = border ? (H1 + H2) : (IsKeepWall(x, y) ? 2.55f : H1);
 
                 GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 go.name = "W_" + x + "_" + y;
@@ -78,10 +89,6 @@ public class RoomCorridorBuilder
                 wallCount++;
             }
         }
-        // 楼梯两侧各补 1m 薄墙，封住 N 房南墙 4m 缺口的两翼，只留 2m 楼梯井
-        MakeBox(wallsT, wallMat, "W_StairFill_L", new Vector3(30.5f, H1 * 0.5f, 19f), new Vector3(1f, H1, 2f));
-        MakeBox(wallsT, wallMat, "W_StairFill_R", new Vector3(33.5f, H1 * 0.5f, 19f), new Vector3(1f, H1, 2f));
-        wallCount += 2;
         Debug.Log("[RoomCorridor] 一层墙 " + wallCount + " 块");
 
         GameObject upper = new GameObject("UpperFloor");
@@ -93,7 +100,7 @@ public class RoomCorridorBuilder
         EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
         EditorSceneManager.SaveScene(EditorSceneManager.GetActiveScene());
         AssetDatabase.SaveAssets();
-        Debug.Log("[RoomCorridor] 生成完成：8 个房间 + 回字走廊 + 16 扇门 + 二层桥/平台");
+        Debug.Log("[RoomCorridor] 生成完成：一层 8 房 + 16 门；二层 8 房 + 8 门 + 双梯 + 天花板");
     }
 
     static bool[,] BuildPlan()
@@ -130,10 +137,21 @@ public class RoomCorridorBuilder
         Open(s, 6, 23);     // SW 北墙 <-> W 南墙
         Open(s, 6, 21);
 
-        // 南侧楼梯穿过 N 房中段南墙：留 4m 缺口（世界 x=30..34）
-        Open(s, 15, 9);
-        Open(s, 16, 9);
+        // 北梯：穿过 S 房中段北墙，留 2m（世界 x=28..30）
         Open(s, 14, 23);
+        // 南梯不再穿墙：x=45 正好落在两间北房之间的 2m 夹缝（格 22），
+        // 因此旧 x=30..34 的 4m 缺口和两侧 StairFill 墙都不再需要。
+
+        // 中央保留室：一格厚墙环，四边中点留 2m 开口；墙高 2.55m，藏在二层平台下面。
+        for (int x = 14; x <= 18; x++)
+            for (int y = 14; y <= 18; y++)
+                if (IsKeepWall(x, y)) s[x, y] = true;
+
+        // 四段风车短墙，把回字走廊切成蛇形。
+        for (int x = 10; x <= 13; x++) s[x, 12] = true;
+        for (int y = 10; y <= 13; y++) s[20, y] = true;
+        for (int x = 18; x <= 21; x++) s[x, 20] = true;
+        for (int y = 18; y <= 21; y++) s[12, y] = true;
 
         // 外墙
         for (int i = 0; i < N; i++)
@@ -159,6 +177,16 @@ public class RoomCorridorBuilder
         s[x, y] = false;
     }
 
+    // 中央保留室的外环：格 14..18 的一格厚墙，四边中点各留一个 2m 开口。
+    static bool IsKeepWall(int x, int y)
+    {
+        bool onRing = (x >= 14 && x <= 18 && (y == 14 || y == 18))
+                   || (y >= 14 && y <= 18 && (x == 14 || x == 18));
+        if (!onRing) return false;
+        if ((x == 16 && (y == 14 || y == 18)) || (y == 16 && (x == 14 || x == 18))) return false;
+        return true;
+    }
+
     static void BuildUpper(Transform parent, Material mat)
     {
         // 楼板
@@ -172,19 +200,27 @@ public class RoomCorridorBuilder
         MakeBox(parent, mat, "Bridge_N", new Vector3(33f, H1 - SLAB * 0.5f, 42.5f), new Vector3(3f, SLAB, 11f));
         MakeBox(parent, mat, "Bridge_E", new Vector3(42.5f, H1 - SLAB * 0.5f, 33f), new Vector3(11f, SLAB, 3f));
         MakeBox(parent, mat, "Bridge_W", new Vector3(23.5f, H1 - SLAB * 0.5f, 33f), new Vector3(11f, SLAB, 3f));
+        MakeBox(parent, mat, "Bridge_S", new Vector3(33f, H1 - SLAB * 0.5f, 23.5f), new Vector3(3f, SLAB, 11f));
 
-        // 平台支柱
-        MakeBox(parent, mat, "Pillar_0", new Vector3(29.5f, 1.35f, 29.5f), new Vector3(0.3f, 2.7f, 0.3f));
-        MakeBox(parent, mat, "Pillar_1", new Vector3(36.5f, 1.35f, 29.5f), new Vector3(0.3f, 2.7f, 0.3f));
-        MakeBox(parent, mat, "Pillar_2", new Vector3(29.5f, 1.35f, 36.5f), new Vector3(0.3f, 2.7f, 0.3f));
-        MakeBox(parent, mat, "Pillar_3", new Vector3(36.5f, 1.35f, 36.5f), new Vector3(0.3f, 2.7f, 0.3f));
+        // 整层封顶：顶板厚 SLAB，底面在 8.1，二层净高 3.9（与一层一致）
+        MakeBox(parent, mat, "Ceiling", new Vector3(33f, H1 + H2 - SLAB * 0.5f, 33f), new Vector3(66f, SLAB, 66f));
 
-        // 原有内圈护栏，在桥口处断开
-        MakeBox(parent, mat, "Rail_S1", new Vector3(24f, H1 + RAIL * 0.5f, 17.925f), new Vector3(12f, RAIL, 0.15f));
-        MakeBox(parent, mat, "Rail_S2", new Vector3(41f, H1 + RAIL * 0.5f, 17.925f), new Vector3(14f, RAIL, 0.15f));
+        // 平台支柱：从地面直接顶到楼板底面
+        float pillarH = H1 - SLAB;
+        MakeBox(parent, mat, "Pillar_0", new Vector3(29.5f, pillarH * 0.5f, 29.5f), new Vector3(0.3f, pillarH, 0.3f));
+        MakeBox(parent, mat, "Pillar_1", new Vector3(36.5f, pillarH * 0.5f, 29.5f), new Vector3(0.3f, pillarH, 0.3f));
+        MakeBox(parent, mat, "Pillar_2", new Vector3(29.5f, pillarH * 0.5f, 36.5f), new Vector3(0.3f, pillarH, 0.3f));
+        MakeBox(parent, mat, "Pillar_3", new Vector3(36.5f, pillarH * 0.5f, 36.5f), new Vector3(0.3f, pillarH, 0.3f));
+
+        // 洞口护栏：南梯 x44..46、北梯 x28..30、三桥 x31.5..34.5 留口
+        MakeBox(parent, mat, "Rail_S_W", new Vector3(24.75f, H1 + RAIL * 0.5f, 17.925f), new Vector3(13.5f, RAIL, 0.15f));
+        MakeBox(parent, mat, "Rail_S_M", new Vector3(39.25f, H1 + RAIL * 0.5f, 17.925f), new Vector3(9.5f, RAIL, 0.15f));
+        MakeBox(parent, mat, "Rail_S_E", new Vector3(47f, H1 + RAIL * 0.5f, 17.925f), new Vector3(2f, RAIL, 0.15f));
+
         MakeBox(parent, mat, "Rail_N_W", new Vector3(23f, H1 + RAIL * 0.5f, 48.075f), new Vector3(10f, RAIL, 0.15f));
         MakeBox(parent, mat, "Rail_N_M", new Vector3(30.75f, H1 + RAIL * 0.5f, 48.075f), new Vector3(1.5f, RAIL, 0.15f));
         MakeBox(parent, mat, "Rail_N_E", new Vector3(41.25f, H1 + RAIL * 0.5f, 48.075f), new Vector3(13.5f, RAIL, 0.15f));
+
         MakeBox(parent, mat, "Rail_W_S", new Vector3(17.925f, H1 + RAIL * 0.5f, 24.75f), new Vector3(0.15f, RAIL, 13.5f));
         MakeBox(parent, mat, "Rail_W_N", new Vector3(17.925f, H1 + RAIL * 0.5f, 41.25f), new Vector3(0.15f, RAIL, 13.5f));
         MakeBox(parent, mat, "Rail_E_S", new Vector3(48.075f, H1 + RAIL * 0.5f, 24.75f), new Vector3(0.15f, RAIL, 13.5f));
@@ -193,7 +229,8 @@ public class RoomCorridorBuilder
         // 平台护栏（桥口留空）
         MakeBox(parent, mat, "PRail_N_W", new Vector3(30.25f, H1 + RAIL * 0.5f, 37f), new Vector3(2.5f, RAIL, 0.12f));
         MakeBox(parent, mat, "PRail_N_E", new Vector3(35.75f, H1 + RAIL * 0.5f, 37f), new Vector3(2.5f, RAIL, 0.12f));
-        MakeBox(parent, mat, "PRail_S", new Vector3(33f, H1 + RAIL * 0.5f, 29f), new Vector3(8f, RAIL, 0.12f));
+        MakeBox(parent, mat, "PRail_S_W", new Vector3(30.25f, H1 + RAIL * 0.5f, 29f), new Vector3(2.5f, RAIL, 0.12f));
+        MakeBox(parent, mat, "PRail_S_E", new Vector3(35.75f, H1 + RAIL * 0.5f, 29f), new Vector3(2.5f, RAIL, 0.12f));
         MakeBox(parent, mat, "PRail_E_S", new Vector3(37f, H1 + RAIL * 0.5f, 30.25f), new Vector3(0.12f, RAIL, 2.5f));
         MakeBox(parent, mat, "PRail_E_N", new Vector3(37f, H1 + RAIL * 0.5f, 35.75f), new Vector3(0.12f, RAIL, 2.5f));
         MakeBox(parent, mat, "PRail_W_S", new Vector3(29f, H1 + RAIL * 0.5f, 30.25f), new Vector3(0.12f, RAIL, 2.5f));
@@ -206,103 +243,122 @@ public class RoomCorridorBuilder
         MakeBox(parent, mat, "BRail_E_N", new Vector3(42.5f, H1 + RAIL * 0.5f, 34.5f), new Vector3(11f, RAIL, 0.12f));
         MakeBox(parent, mat, "BRail_W_S", new Vector3(23.5f, H1 + RAIL * 0.5f, 31.5f), new Vector3(11f, RAIL, 0.12f));
         MakeBox(parent, mat, "BRail_W_N", new Vector3(23.5f, H1 + RAIL * 0.5f, 34.5f), new Vector3(11f, RAIL, 0.12f));
+        MakeBox(parent, mat, "BRail_S_W", new Vector3(31.5f, H1 + RAIL * 0.5f, 23.5f), new Vector3(0.12f, RAIL, 11f));
+        MakeBox(parent, mat, "BRail_S_E", new Vector3(34.5f, H1 + RAIL * 0.5f, 23.5f), new Vector3(0.12f, RAIL, 11f));
 
-        // 二层外圈墙（距外墙 6m，2.8m 高，四边各 2 个门洞）
-        float wallH = 2.8f;
-        float wallY = H1 + wallH * 0.5f;
-        float lintelY = H1 + wallH - 0.35f;
-        MakeBox(parent, mat, "OW_S_W", new Vector3(10.5f, wallY, 6f), new Vector3(9f, wallH, 0.3f));
-        MakeBox(parent, mat, "OW_S_M", new Vector3(33f, wallY, 6f), new Vector3(32f, wallH, 0.3f));
-        MakeBox(parent, mat, "OW_S_E", new Vector3(55.5f, wallY, 6f), new Vector3(9f, wallH, 0.3f));
-        MakeBox(parent, mat, "OW_N_W", new Vector3(10.5f, wallY, 60f), new Vector3(9f, wallH, 0.3f));
-        MakeBox(parent, mat, "OW_N_M", new Vector3(33f, wallY, 60f), new Vector3(32f, wallH, 0.3f));
-        MakeBox(parent, mat, "OW_N_E", new Vector3(55.5f, wallY, 60f), new Vector3(9f, wallH, 0.3f));
-        MakeBox(parent, mat, "OW_W_S", new Vector3(6f, wallY, 10.5f), new Vector3(0.3f, wallH, 9f));
-        MakeBox(parent, mat, "OW_W_M", new Vector3(6f, wallY, 33f), new Vector3(0.3f, wallH, 32f));
-        MakeBox(parent, mat, "OW_W_N", new Vector3(6f, wallY, 55.5f), new Vector3(0.3f, wallH, 9f));
-        MakeBox(parent, mat, "OW_E_S", new Vector3(60f, wallY, 10.5f), new Vector3(0.3f, wallH, 9f));
-        MakeBox(parent, mat, "OW_E_M", new Vector3(60f, wallY, 33f), new Vector3(0.3f, wallH, 32f));
-        MakeBox(parent, mat, "OW_E_N", new Vector3(60f, wallY, 55.5f), new Vector3(0.3f, wallH, 9f));
+        BuildUpperRooms(parent, mat);
 
-        // 门楣（8 个门洞）
-        MakeBox(parent, mat, "Lintel_S_1", new Vector3(16f, lintelY, 6f), new Vector3(2.2f, 0.7f, 0.3f));
-        MakeBox(parent, mat, "Lintel_S_2", new Vector3(50f, lintelY, 6f), new Vector3(2.2f, 0.7f, 0.3f));
-        MakeBox(parent, mat, "Lintel_N_1", new Vector3(16f, lintelY, 60f), new Vector3(2.2f, 0.7f, 0.3f));
-        MakeBox(parent, mat, "Lintel_N_2", new Vector3(50f, lintelY, 60f), new Vector3(2.2f, 0.7f, 0.3f));
-        MakeBox(parent, mat, "Lintel_W_1", new Vector3(6f, lintelY, 16f), new Vector3(0.3f, 0.7f, 2.2f));
-        MakeBox(parent, mat, "Lintel_W_2", new Vector3(6f, lintelY, 50f), new Vector3(0.3f, 0.7f, 2.2f));
-        MakeBox(parent, mat, "Lintel_E_1", new Vector3(60f, lintelY, 16f), new Vector3(0.3f, 0.7f, 2.2f));
-        MakeBox(parent, mat, "Lintel_E_2", new Vector3(60f, lintelY, 50f), new Vector3(0.3f, 0.7f, 2.2f));
+        // 南梯：x=45，两间北房之间的 2m 夹缝，梯顶正好接南回廊 z=18
+        BuildStairs(parent, mat, "Stairs_S", 45f, 23.6f, -1f);
+        // 北梯：x=29，穿 S 房北墙，梯顶接北楼板 z=48
+        BuildStairs(parent, mat, "Stairs_N", 29f, 42.4f, 1f);
 
-        // 第二圈墙（外环与中环之间，开口与外圈错位，形成蛇形环廊）
-        float wallBY = H1 + wallH * 0.5f;
-        MakeBox(parent, mat, "IW_S_W", new Vector3(16.5f, wallBY, 12f), new Vector3(9f, wallH, 0.3f));
-        MakeBox(parent, mat, "IW_S_M", new Vector3(33f, wallBY, 12f), new Vector3(20f, wallH, 0.3f));
-        MakeBox(parent, mat, "IW_S_E", new Vector3(49.5f, wallBY, 12f), new Vector3(9f, wallH, 0.3f));
-        MakeBox(parent, mat, "IW_N_W", new Vector3(16.5f, wallBY, 54f), new Vector3(9f, wallH, 0.3f));
-        MakeBox(parent, mat, "IW_N_M", new Vector3(33f, wallBY, 54f), new Vector3(20f, wallH, 0.3f));
-        MakeBox(parent, mat, "IW_N_E", new Vector3(49.5f, wallBY, 54f), new Vector3(9f, wallH, 0.3f));
-        MakeBox(parent, mat, "IW_W_S", new Vector3(12f, wallBY, 16.5f), new Vector3(0.3f, wallH, 9f));
-        MakeBox(parent, mat, "IW_W_M", new Vector3(12f, wallBY, 33f), new Vector3(0.3f, wallH, 20f));
-        MakeBox(parent, mat, "IW_W_N", new Vector3(12f, wallBY, 49.5f), new Vector3(0.3f, wallH, 9f));
-        MakeBox(parent, mat, "IW_E_S", new Vector3(54f, wallBY, 16.5f), new Vector3(0.3f, wallH, 9f));
-        MakeBox(parent, mat, "IW_E_M", new Vector3(54f, wallBY, 33f), new Vector3(0.3f, wallH, 20f));
-        MakeBox(parent, mat, "IW_E_N", new Vector3(54f, wallBY, 49.5f), new Vector3(0.3f, wallH, 9f));
-        MakeBox(parent, mat, "ILintel_S_1", new Vector3(22f, lintelY, 12f), new Vector3(2.2f, 0.7f, 0.3f));
-        MakeBox(parent, mat, "ILintel_S_2", new Vector3(44f, lintelY, 12f), new Vector3(2.2f, 0.7f, 0.3f));
-        MakeBox(parent, mat, "ILintel_N_1", new Vector3(22f, lintelY, 54f), new Vector3(2.2f, 0.7f, 0.3f));
-        MakeBox(parent, mat, "ILintel_N_2", new Vector3(44f, lintelY, 54f), new Vector3(2.2f, 0.7f, 0.3f));
-        MakeBox(parent, mat, "ILintel_W_1", new Vector3(12f, lintelY, 22f), new Vector3(0.3f, 0.7f, 2.2f));
-        MakeBox(parent, mat, "ILintel_W_2", new Vector3(12f, lintelY, 44f), new Vector3(0.3f, 0.7f, 2.2f));
-        MakeBox(parent, mat, "ILintel_E_1", new Vector3(54f, lintelY, 22f), new Vector3(0.3f, 0.7f, 2.2f));
-        MakeBox(parent, mat, "ILintel_E_2", new Vector3(54f, lintelY, 44f), new Vector3(0.3f, 0.7f, 2.2f));
+        // 二层补光：8 间房各一盏 + 平台一盏
+        AddPointLight(parent, "Light_Upper_S1", new Vector3(17f, H1 + 3.0f, 8f));
+        AddPointLight(parent, "Light_Upper_S2", new Vector3(48f, H1 + 3.0f, 8f));
+        AddPointLight(parent, "Light_Upper_N1", new Vector3(17f, H1 + 3.0f, 58f));
+        AddPointLight(parent, "Light_Upper_N2", new Vector3(48f, H1 + 3.0f, 58f));
+        AddPointLight(parent, "Light_Upper_W1", new Vector3(8f, H1 + 3.0f, 24f));
+        AddPointLight(parent, "Light_Upper_W2", new Vector3(8f, H1 + 3.0f, 43f));
+        AddPointLight(parent, "Light_Upper_E1", new Vector3(58f, H1 + 3.0f, 24f));
+        AddPointLight(parent, "Light_Upper_E2", new Vector3(58f, H1 + 3.0f, 43f));
+        AddPointLight(parent, "Light_Upper_Center", new Vector3(33f, H1 + 3.2f, 33f));
+    }
 
-        // 内圈四段短墙
-        MakeBox(parent, mat, "Spur_W", new Vector3(9f, wallY, 33f), new Vector3(6f, wallH, 0.3f));
-        MakeBox(parent, mat, "Spur_E", new Vector3(57f, wallY, 33f), new Vector3(6f, wallH, 0.3f));
-        MakeBox(parent, mat, "Spur_S", new Vector3(33f, wallY, 9f), new Vector3(0.3f, wallH, 6f));
-        MakeBox(parent, mat, "Spur_N", new Vector3(33f, wallY, 57f), new Vector3(0.3f, wallH, 6f));
+    // 二层 8 间房 + 4m 回廊：墙厚 0.3，墙高 H2=4.2，门洞 2m（中心落在奇数坐标，保证 BFS 格心能过）
+    static void BuildUpperRooms(Transform parent, Material mat)
+    {
+        float wallH = H2;
+        float y = H1 + wallH * 0.5f;
+        const float t = 0.3f;
 
-        // 南侧旧楼梯（保留）
-        GameObject stairs = new GameObject("Stairs_S");
-        stairs.transform.SetParent(parent, false);
-        int steps = 12;
+        // 南墙 z=14：门洞 x6..8 / 50..52
+        MakeBox(parent, mat, "UWall_S_W", new Vector3(10f, y, 14f), new Vector3(16f, wallH, t));
+        MakeBox(parent, mat, "UWall_S_M", new Vector3(35f, y, 14f), new Vector3(30f, wallH, t));
+        MakeBox(parent, mat, "UWall_S_E", new Vector3(58f, y, 14f), new Vector3(12f, wallH, t));
+        // 北墙 z=52
+        MakeBox(parent, mat, "UWall_N_W", new Vector3(10f, y, 52f), new Vector3(16f, wallH, t));
+        MakeBox(parent, mat, "UWall_N_M", new Vector3(35f, y, 52f), new Vector3(30f, wallH, t));
+        MakeBox(parent, mat, "UWall_N_E", new Vector3(58f, y, 52f), new Vector3(12f, wallH, t));
+
+        // 西墙 x=14：门洞 z24..26 / 42..44
+        MakeBox(parent, mat, "UWall_W_S", new Vector3(14f, y, 19f), new Vector3(t, wallH, 10f));
+        MakeBox(parent, mat, "UWall_W_M", new Vector3(14f, y, 34f), new Vector3(t, wallH, 16f));
+        MakeBox(parent, mat, "UWall_W_N", new Vector3(14f, y, 48f), new Vector3(t, wallH, 8f));
+        // 东墙 x=52
+        MakeBox(parent, mat, "UWall_E_S", new Vector3(52f, y, 19f), new Vector3(t, wallH, 10f));
+        MakeBox(parent, mat, "UWall_E_M", new Vector3(52f, y, 34f), new Vector3(t, wallH, 16f));
+        MakeBox(parent, mat, "UWall_E_N", new Vector3(52f, y, 48f), new Vector3(t, wallH, 8f));
+
+        // 房间隔断（无门：每个方向两间房，各自从回廊进）
+        MakeBox(parent, mat, "UPart_S", new Vector3(32f, y, 8f), new Vector3(t, wallH, 12f));
+        MakeBox(parent, mat, "UPart_N", new Vector3(32f, y, 58f), new Vector3(t, wallH, 12f));
+        MakeBox(parent, mat, "UPart_W", new Vector3(8f, y, 34f), new Vector3(12f, wallH, t));
+        MakeBox(parent, mat, "UPart_E", new Vector3(58f, y, 34f), new Vector3(12f, wallH, t));
+
+        // 门楣：门框高 2.4，门楣补 2.3..4.2，使墙完整到 8.4
+        float hy = H1 + 3.25f;
+        MakeBox(parent, mat, "ULintel_S1", new Vector3(19f, hy, 14f), new Vector3(2f, H2 - 2.3f, t));
+        MakeBox(parent, mat, "ULintel_S2", new Vector3(51f, hy, 14f), new Vector3(2f, H2 - 2.3f, t));
+        MakeBox(parent, mat, "ULintel_N1", new Vector3(19f, hy, 52f), new Vector3(2f, H2 - 2.3f, t));
+        MakeBox(parent, mat, "ULintel_N2", new Vector3(51f, hy, 52f), new Vector3(2f, H2 - 2.3f, t));
+        MakeBox(parent, mat, "ULintel_W1", new Vector3(14f, hy, 25f), new Vector3(t, H2 - 2.3f, 2f));
+        MakeBox(parent, mat, "ULintel_W2", new Vector3(14f, hy, 43f), new Vector3(t, H2 - 2.3f, 2f));
+        MakeBox(parent, mat, "ULintel_E1", new Vector3(52f, hy, 25f), new Vector3(t, H2 - 2.3f, 2f));
+        MakeBox(parent, mat, "ULintel_E2", new Vector3(52f, hy, 43f), new Vector3(t, H2 - 2.3f, 2f));
+    }
+
+    // 16 级楼梯：rise 0.2625 < 角色 stepOffset 0.35，总进深 5.6；dirZ = -1 向南、+1 向北
+    static void BuildStairs(Transform parent, Material mat, string name, float x, float z0, float dirZ)
+    {
+        GameObject root = new GameObject(name);
+        root.transform.SetParent(parent, false);
+
+        const int steps = 16;
         float rise = H1 / steps;
-        float run = 0.4f;
-        float width = 1.7f;
-        const float z0 = 22.8f;
+        const float run = 0.35f;
+        const float width = 1.7f;
+
         for (int i = 0; i < steps; i++)
         {
             float top = (i + 1) * rise;
-            float zc = z0 - (i + 0.5f) * run;
-            MakeBox(stairs.transform, mat, "Step" + (i + 1),
-                new Vector3(32f, top * 0.5f, zc),
-                new Vector3(width, top, run));
+            float zc = z0 + dirZ * (i + 0.5f) * run;
+            MakeBox(root.transform, mat, "Step" + (i + 1),
+                new Vector3(x, top * 0.5f, zc), new Vector3(width, top, run));
         }
-        MakeBox(stairs.transform, mat, "Rail_L", new Vector3(31.05f, H1 * 0.5f + RAIL * 0.5f, 20.4f), new Vector3(0.12f, RAIL, 4.8f));
-        MakeBox(stairs.transform, mat, "Rail_R", new Vector3(32.95f, H1 * 0.5f + RAIL * 0.5f, 20.4f), new Vector3(0.12f, RAIL, 4.8f));
 
-        // 北侧第二楼梯：地面 z=43.0 起，穿 S 房北墙 (14,23) 上到 N 楼板
-        GameObject stairsN = new GameObject("Stairs_N");
-        stairsN.transform.SetParent(parent, false);
-        const float zN = 43.0f;
-        for (int i = 0; i < steps; i++)
+        // 斜栏杆沿梯级鼻线；每侧 4 根立柱，不再悬空
+        float zA = z0, yA = rise;
+        float zB = z0 + dirZ * (steps - 1) * run, yB = H1;
+        for (int s = -1; s <= 1; s += 2)
         {
-            float top = (i + 1) * rise;
-            float zc = zN + (i + 0.5f) * run;
-            MakeBox(stairsN.transform, mat, "Step" + (i + 1),
-                new Vector3(29f, top * 0.5f, zc),
-                new Vector3(width, top, run));
-        }
-        MakeBox(stairsN.transform, mat, "Rail_L", new Vector3(28.05f, H1 + RAIL * 0.5f, 45.4f), new Vector3(0.12f, RAIL, 4.8f));
-        MakeBox(stairsN.transform, mat, "Rail_R", new Vector3(29.95f, H1 + RAIL * 0.5f, 45.4f), new Vector3(0.12f, RAIL, 4.8f));
+            float rx = x + s * 0.82f;
+            string side = s < 0 ? "L" : "R";
+            MakeSlopeRail(root.transform, mat, "Rail_" + side,
+                new Vector3(rx, yA + 0.95f, zA),
+                new Vector3(rx, yB + 0.95f, zB));
 
-        // 二层补光
-        AddPointLight(parent, "Light_Upper_SW", new Vector3(6f, 5.2f, 6f));
-        AddPointLight(parent, "Light_Upper_SE", new Vector3(60f, 5.2f, 6f));
-        AddPointLight(parent, "Light_Upper_NW", new Vector3(6f, 5.2f, 60f));
-        AddPointLight(parent, "Light_Upper_NE", new Vector3(60f, 5.2f, 60f));
-        AddPointLight(parent, "Light_Upper_Center", new Vector3(33f, 5.4f, 33f));
+            for (int k = 0; k < 4; k++)
+            {
+                int i = k * 5;
+                float zc = z0 + dirZ * i * run;
+                float top = (i + 1) * rise;
+                MakeBox(root.transform, mat, "Post_" + side + k,
+                    new Vector3(rx, top + 0.475f, zc), new Vector3(0.06f, 0.95f, 0.06f));
+            }
+        }
+    }
+
+    static void MakeSlopeRail(Transform parent, Material mat, string name, Vector3 a, Vector3 b)
+    {
+        Vector3 d = b - a;
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        go.name = name;
+        go.transform.SetParent(parent, false);
+        go.transform.position = (a + b) * 0.5f;
+        go.transform.rotation = Quaternion.LookRotation(d.normalized, Vector3.up);
+        go.transform.localScale = new Vector3(0.08f, 0.08f, d.magnitude);
+        if (mat != null) go.GetComponent<MeshRenderer>().sharedMaterial = mat;
     }
 
     static void AddPointLight(Transform parent, string name, Vector3 pos)
@@ -312,9 +368,13 @@ public class RoomCorridorBuilder
         go.transform.position = pos;
         Light l = go.AddComponent<Light>();
         l.type = LightType.Point;
-        l.range = 18f;
-        l.intensity = 1.6f;
+        l.range = 16f;
+        l.intensity = 1.45f;
         l.color = new Color(1f, 0.93f, 0.82f);
+        // 在二层楼板之上，必须投影，否则会直接照到楼下。
+        l.shadows = LightShadows.Hard;
+        l.shadowResolution = UnityEngine.Rendering.LightShadowResolution.Low;
+        l.shadowBias = 0.05f;
     }
 
     static void BuildDoors(Transform mazeRoot, Material wallMat)
@@ -362,11 +422,48 @@ public class RoomCorridorBuilder
             d.corridorDir = sp.dir;
             d.startOpen = true;
             d.BuildDoorGeometry(wood, iron, glow);
-            Vector3 headerCenter = new Vector3(sp.cellX * CELL + CELL * 0.5f, 2.65f, sp.cellY * CELL + CELL * 0.5f);
-            MakeBox(doorsRoot.transform, wallMat, "Header_" + sp.name, headerCenter, new Vector3(CELL, 0.7f, CELL));
+            Vector3 headerCenter = new Vector3(sp.cellX * CELL + CELL * 0.5f, (2.3f + H1) * 0.5f, sp.cellY * CELL + CELL * 0.5f);
+            MakeBox(doorsRoot.transform, wallMat, "Header_" + sp.name, headerCenter, new Vector3(CELL, H1 - 2.3f, CELL));
             EditorUtility.SetDirty(d);
         }
-        Debug.Log("[RoomCorridor] 门 " + specs.Length + " 扇");
+
+        // 二层 8 扇门：门根坐在 H1 楼板上，门洞正对 4m 回廊
+        UpperDoorSpec[] uppers = new UpperDoorSpec[]
+        {
+            USpec("Door_Up_S1", 19f, 14f, Vector3.forward, 9, 7, 9, 8, 9, 6),
+            USpec("Door_Up_S2", 51f, 14f, Vector3.forward, 25, 7, 25, 8, 25, 6),
+            USpec("Door_Up_N1", 19f, 52f, Vector3.back, 9, 26, 9, 25, 9, 26),
+            USpec("Door_Up_N2", 51f, 52f, Vector3.back, 25, 26, 25, 25, 25, 26),
+            USpec("Door_Up_W1", 14f, 25f, Vector3.right, 6, 12, 7, 12, 6, 12),
+            USpec("Door_Up_W2", 14f, 43f, Vector3.right, 6, 21, 7, 21, 6, 21),
+            USpec("Door_Up_E1", 52f, 25f, Vector3.left, 26, 12, 25, 12, 26, 12),
+            USpec("Door_Up_E2", 52f, 43f, Vector3.left, 26, 21, 25, 21, 26, 21),
+        };
+
+        for (int i = 0; i < uppers.Length; i++)
+        {
+            UpperDoorSpec sp = uppers[i];
+            GameObject go = new GameObject(sp.name);
+            go.transform.SetParent(doorsRoot.transform, false);
+            go.transform.position = new Vector3(sp.x, H1, sp.z);
+
+            MazeDoor d = go.AddComponent<MazeDoor>();
+            d.cellX = sp.cellX; d.cellY = sp.cellY;
+            d.corridorX = sp.corridorX; d.corridorY = sp.corridorY;
+            d.roomX = sp.roomX; d.roomY = sp.roomY;
+            d.corridorDir = sp.dir;
+            d.startOpen = true;
+            d.BuildDoorGeometry(wood, iron, glow);
+
+            Vector3 hs = Mathf.Abs(sp.dir.x) > 0.5f
+                ? new Vector3(0.3f, H2 - 2.3f, 2f)
+                : new Vector3(2f, H2 - 2.3f, 0.3f);
+            MakeBox(doorsRoot.transform, wallMat, "Header_" + sp.name,
+                new Vector3(sp.x, H1 + (2.3f + H2) * 0.5f, sp.z), hs);
+            EditorUtility.SetDirty(d);
+        }
+
+        Debug.Log("[RoomCorridor] 门 " + (specs.Length + uppers.Length) + " 扇（一层 " + specs.Length + "，二层 " + uppers.Length + "）");
     }
 
     static DoorSpec Spec(string name, int cx, int cy, int corridorX, int corridorY, int roomX, int roomY, Vector3 dir)
@@ -378,6 +475,20 @@ public class RoomCorridorBuilder
             corridorX = corridorX, corridorY = corridorY,
             roomX = roomX, roomY = roomY,
             dir = dir
+        };
+    }
+
+    static UpperDoorSpec USpec(string name, float x, float z, Vector3 dir,
+        int cx, int cy, int corridorX, int corridorY, int roomX, int roomY)
+    {
+        return new UpperDoorSpec
+        {
+            name = name,
+            x = x, z = z,
+            dir = dir,
+            cellX = cx, cellY = cy,
+            corridorX = corridorX, corridorY = corridorY,
+            roomX = roomX, roomY = roomY
         };
     }
 
