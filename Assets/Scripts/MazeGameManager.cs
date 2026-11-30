@@ -25,8 +25,8 @@ public class MazeGameManager : MonoBehaviour
     public float roofHeight = 2.5f;
     private const float RoofBatteryY = 4.95f; // 二层楼板顶面 4.2 + 电池悬浮 0.75
 
-    public int gridW = 33;
-    public int gridH = 33;
+    public int gridW = 41;
+    public int gridH = 41;
     public float cell = 2f;
     public float spawnMinFrac = 0.35f;
     
@@ -143,6 +143,80 @@ public float spawnMaxFrac = 0.85f;
 
     Transform trapRoot;
     readonly List<MazeTrap> traps = new List<MazeTrap>();
+    readonly List<MazeHazard> hazards = new List<MazeHazard>();
+    Transform hazardRoot;
+    Transform propsRoot;
+    MazeHazard hazardNear;
+    float hazardHold;
+    int itemsUsed;
+    int hazardsUsed;
+    Texture2D miniTex;
+    int miniLayer = -1;
+
+    void BuildHazards()
+    {
+        if (hazardRoot != null) Destroy(hazardRoot.gameObject);
+        hazards.Clear();
+        hazardNear = null;
+        hazardHold = 0f;
+        var root = new GameObject("Hazards");
+        hazardRoot = root.transform;
+        int idx = 0;
+        for (int layer = 0; layer < 3; layer++)
+        {
+            hazards.Add(MazeHazard.Create(HazardKind.Breaker, layer, 12, 20, idx++, hazardRoot));
+            hazards.Add(MazeHazard.Create(HazardKind.Oxygen, layer, 20, 12, idx++, hazardRoot));
+            hazards.Add(MazeHazard.Create(HazardKind.Ceiling, layer, 32, 20, idx++, hazardRoot));
+            hazards.Add(MazeHazard.Create(HazardKind.Sprinkler, layer, 20, 28, idx++, hazardRoot));
+        }
+        Debug.Log("[Hazard] devices=" + hazards.Count);
+    }
+
+    void UpdateHazards()
+    {
+        hazardNear = null;
+        if (!IsPlaying) { hazardHold = 0f; return; }
+        Vector3 p = player.transform.position;
+        float best = 6.76f;
+        for (int i = 0; i < hazards.Count; i++)
+        {
+            var h = hazards[i];
+            if (h == null || h.IsUsed) continue;
+            Vector3 d = h.transform.position - p;
+            d.y = 0f;
+            float sq = d.sqrMagnitude;
+            if (sq < best) { best = sq; hazardNear = h; }
+        }
+        if (hazardNear == null) { hazardHold = 0f; return; }
+        if (Input.GetKey(KeyCode.F))
+        {
+            hazardHold += Time.deltaTime;
+            if (hazardHold >= 0.8f)
+            {
+                ShowSkillToast("已启动 · " + hazardNear.DisplayName, 1.6f);
+                hazardsUsed++;
+                hazardNear.Activate();
+                hazardHold = 0f;
+            }
+        }
+        else hazardHold = 0f;
+    }
+
+    void DrawHazardPrompt()
+    {
+        if (!IsPlaying || hazardNear == null) return;
+        var style = new GUIStyle(GUI.skin.box);
+        style.alignment = TextAnchor.MiddleCenter;
+        style.fontSize = 14;
+        GUI.Box(new Rect(Screen.width * 0.5f - 140f, Screen.height - 132f, 280f, 30f),
+            hazardNear.PromptText + "  " + Mathf.RoundToInt(hazardHold / 0.8f * 100f) + "%", style);
+    }
+
+
+    readonly List<MazeItemPickup> items = new List<MazeItemPickup>();
+    Transform itemRoot;
+    int[] itemCounts = new int[3];
+    float boostTimer;
     MazeTrap trapNear;
     float trapHoldTimer;
     float trapTriggerFlash;
@@ -205,9 +279,15 @@ void StartNewGame()
         shieldArmed = false;
         shieldTimer = 0f;
         shieldFlash = 0f;
+        itemCounts = new int[3];
+        boostTimer = 0f;
+        if (player != null) player.boostMul = 1f;
         skillFlash = 0f;
         skillToast = 0f;
         skillToastText = "";
+        itemsUsed = 0;
+        hazardsUsed = 0;
+        miniLayer = -1;
 
         ResetDoors();
         Vector3 spawn = startPos;
@@ -218,6 +298,10 @@ void StartNewGame()
             Quaternion facing = Quaternion.Euler(0f, Random.Range(0, 4) * 90f, 0f);
             player.SetStart(spawn, facing);
             startPos = spawn;
+
+            MazeFlashlight flash = player.GetComponent<MazeFlashlight>();
+            if (flash == null) flash = player.gameObject.AddComponent<MazeFlashlight>();
+            flash.ResetCharge();
         }
 
         PickExit(spawn);
@@ -230,7 +314,10 @@ void StartNewGame()
         else if (player != null) MazeChaser.RebuildField(player.transform.position);
 
         RebuildCoins(spawn);
-        BuildTraps();
+        if (propsRoot == null) { var propsGo = new GameObject("Props"); propsRoot = propsGo.transform; }
+        for (int pl = 0; pl < 3; pl++) MazeProps.Build(propsRoot, pl);
+        BuildHazards();
+        BuildItems();
         if (useLegacyRoofStairs) BuildRoofLayer(spawn); else BuildUpperFloorCoins();
 
         SetPlayerTint(Color.white, 0f);
@@ -984,6 +1071,116 @@ Vector3 PickSpawnCell()
     // ===================== 陷阱 =====================
     // 每局重新铺一遍：沿出生点→出口的主路线等距埋点，不堆在没人走的角落。
     // 陷阱是“提前埋、引它踩”的伏笔，不该堆在没人走的角落。
+    // ---------------- 第 7 步：消耗道具 ----------------
+    void BuildItems()
+    {
+        if (itemRoot != null) Destroy(itemRoot.gameObject);
+        itemRoot = null;
+        items.Clear();
+        GameObject root = new GameObject("Items");
+        itemRoot = root.transform;
+
+        int[] xs = { 5, 35, 5, 35, 5, 20 };
+        int[] ys = { 5, 5, 20, 20, 35, 35 };
+        for (int layer = 0; layer < 3; layer++)
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                MazeItemKind kind = (MazeItemKind)(i % 3);
+                items.Add(MazeItemPickup.Create(itemRoot, kind, layer, xs[i], ys[i], i));
+            }
+        }
+        Debug.Log("[Items] built " + items.Count);
+    }
+
+    void UpdateItems(float dt)
+    {
+        if (!IsPlaying || player == null) return;
+        Vector3 pp = player.transform.position;
+        for (int i = items.Count - 1; i >= 0; i--)
+        {
+            MazeItemPickup it = items[i];
+            if (it == null) { items.RemoveAt(i); continue; }
+            Vector3 d = it.transform.position - pp;
+            if (d.sqrMagnitude > 6.76f) continue;
+            if (Mathf.Abs(d.y) > 2.2f) continue;
+            itemCounts[(int)it.Kind]++;
+            ShowSkillToast("拾取 · " + MazeItemName(it.Kind), 1.2f);
+            items.RemoveAt(i);
+            Destroy(it.gameObject);
+        }
+
+        if (boostTimer > 0f)
+        {
+            boostTimer -= dt;
+            if (boostTimer <= 0f) player.boostMul = 1f;
+        }
+
+        if (Input.GetKeyDown(KeyCode.Alpha1)) UseItem(MazeItemKind.Adrenaline);
+        if (Input.GetKeyDown(KeyCode.Alpha2)) UseItem(MazeItemKind.Flash);
+        if (Input.GetKeyDown(KeyCode.Alpha3)) UseItem(MazeItemKind.Sedative);
+    }
+
+    public static string MazeItemName(MazeItemKind k)
+    {
+        if (k == MazeItemKind.Adrenaline) return "肾上腺素";
+        if (k == MazeItemKind.Flash) return "强光爆闪";
+        return "镇静药片";
+    }
+
+    void UseItem(MazeItemKind kind)
+    {
+        itemsUsed++;
+
+        if (itemCounts[(int)kind] <= 0)
+        {
+            ShowSkillToast("没有" + MazeItemName(kind), 1f);
+            return;
+        }
+        itemCounts[(int)kind]--;
+        if (kind == MazeItemKind.Adrenaline)
+        {
+            player.boostMul = 1.35f;
+            boostTimer = 8f;
+            ShowSkillToast("肾上腺素 · 8 秒加速", 1.4f);
+        }
+        else if (kind == MazeItemKind.Flash)
+        {
+            int n = 0;
+            for (int i = 0; i < chasers.Count; i++)
+            {
+                MazeChaser c = chasers[i];
+                if (c == null) continue;
+                if (Vector3.Distance(c.transform.position, player.transform.position) > 8f) continue;
+                c.Snare(2.5f);
+                n++;
+            }
+            ShowSkillToast("强光爆闪 · 定住 " + n + " 只追猎者", 1.4f);
+        }
+        else
+        {
+            shieldArmed = true;
+            shieldTimer = skillShieldSeconds;
+            ShowSkillToast("镇静药片 · 护盾 " + skillShieldSeconds.ToString("0") + " 秒", 1.4f);
+        }
+    }
+
+    void DrawItemBar()
+    {
+        if (!IsPlaying) return;
+        float s = Mathf.Clamp(Screen.height / 900f, 0.75f, 1.3f);
+        float w = 210f * s, h = 32f * s, gap = 8f * s;
+        float x = (Screen.width - (w * 3f + gap * 2f)) * 0.5f;
+        float y = Screen.height - h - 16f * s;
+        for (int i = 0; i < 3; i++)
+        {
+            Rect r = new Rect(x + i * (w + gap), y, w, h);
+            GUI.color = itemCounts[i] > 0 ? Color.white : new Color(1f, 1f, 1f, 0.4f);
+            GUI.Box(r, "[" + (i + 1) + "] " + MazeItemName((MazeItemKind)i) + "  x" + itemCounts[i]);
+        }
+        GUI.color = Color.white;
+    }
+
     void BuildTraps()
     {
         if (trapRoot != null) Destroy(trapRoot.gameObject);
@@ -2000,6 +2197,8 @@ Vector3 PickSpawnCell()
 
         UpdateDoors();
         UpdateTraps();
+        UpdateHazards();
+        UpdateItems(Time.deltaTime);
 
         if (player != null && player.transform.position.y < -3f)
         {
@@ -2036,9 +2235,15 @@ Vector3 PickSpawnCell()
                 float dy = cp.y - pp.y;
                 if (dx * dx + dz * dz < coinPickupRadius * coinPickupRadius && Mathf.Abs(dy) < 1.4f)
                 {
+                    string pickedName = c.name;
                     coins.RemoveAt(i);
                     Destroy(c.gameObject);
                     CoinsCollected++;
+                    if (pickedName.StartsWith("Battery"))
+                    {
+                        MazeFlashlight flash = player.GetComponent<MazeFlashlight>();
+                        if (flash != null) flash.AddCharge(30f);
+                    }
                     abilityCharge01 = Mathf.Min(1f, abilityCharge01 + 1f / Mathf.Max(1, abilityCharges));
                     pickupFlash = 0.8f;
                 }
@@ -2359,10 +2564,123 @@ Vector3 PickSpawnCell()
         GUI.color = Color.white;
     }
 
+
+    int PlayerLayer()
+    {
+        if (player == null) return MazeChaser.LayerF1;
+        float y = player.transform.position.y;
+        if (y < -1.8f) return MazeChaser.LayerB1;
+        if (y > 3.0f) return MazeChaser.LayerF2;
+        return MazeChaser.LayerF1;
+    }
+
+    string FloorLabel(int layer)
+    {
+        if (layer == MazeChaser.LayerB1) return "B1";
+        if (layer == MazeChaser.LayerF2) return "F2";
+        return "F1";
+    }
+
+    string RoomLabel(Vector3 p)
+    {
+        int x = Mathf.Clamp(Mathf.RoundToInt((p.x - cell * 0.5f) / cell), 0, gridW - 1);
+        int y = Mathf.Clamp(Mathf.RoundToInt((p.z - cell * 0.5f) / cell), 0, gridH - 1);
+        for (int i = 0; i < GridSpec.Districts.Length; i++)
+            if (GridSpec.Districts[i].Contains(new Vector2Int(x, y)))
+                return GridSpec.DistrictNames[i];
+        return "走廊";
+    }
+
+    void EnsureMiniTex(int layer)
+    {
+        if (miniTex != null && miniLayer == layer) return;
+        miniLayer = layer;
+        if (miniTex != null) UnityEngine.Object.Destroy(miniTex);
+        miniTex = new Texture2D(41, 41, TextureFormat.RGBA32, false);
+        miniTex.filterMode = FilterMode.Point;
+        miniTex.wrapMode = TextureWrapMode.Clamp;
+        Color wall = new Color(0.06f, 0.08f, 0.09f, 0.92f);
+        Color open = new Color(0.62f, 0.68f, 0.64f, 0.58f);
+        Color[] px = new Color[41 * 41];
+        for (int y = 0; y < 41; y++)
+            for (int x = 0; x < 41; x++)
+                px[(40 - y) * 41 + x] = MazeChaser.IsOpenCell(layer, x, y) ? open : wall;
+        miniTex.SetPixels(px);
+        miniTex.Apply();
+    }
+
+    void DrawMiniMap()
+    {
+        if (!IsPlaying || player == null) return;
+        float s = hudScale;
+        float size = 128f * s;
+        Rect box = new Rect(42f * s, 92f * s, size, size);
+        HudBox(box, 10f * s, new Color(0.02f, 0.04f, 0.06f, 0.62f), new Color(1f, 1f, 1f, 0.14f), Mathf.Max(1f, 1f * s), true);
+
+        int layer = PlayerLayer();
+        EnsureMiniTex(layer);
+        Rect inner = new Rect(box.x + 4f * s, box.y + 4f * s, size - 8f * s, size - 8f * s);
+        GUI.DrawTexture(inner, miniTex, ScaleMode.StretchToFill);
+
+        int px, py;
+        MazeChaser.WorldToCell(player.transform.position, out px, out py);
+        float cw = inner.width / 41f;
+        GUI.color = new Color(1f, 0.42f, 0.36f, 0.95f);
+        GUI.DrawTexture(new Rect(inner.x + px * cw - cw * 0.3f, inner.y + (40 - py) * cw - cw * 0.3f, cw * 1.6f, cw * 1.6f), white);
+        GUI.color = Color.white;
+    }
+
+    void DrawFloorBadge()
+    {
+        if (!IsPlaying || player == null) return;
+        float s = hudScale;
+        int layer = PlayerLayer();
+        string line = FloorLabel(layer) + " · " + RoomLabel(player.transform.position);
+        float w = 260f * s;
+        Rect r = new Rect((Screen.width - w) * 0.5f, 12f * s, w, 44f * s);
+        Color accent = layer == MazeChaser.LayerB1 ? new Color(1f, 0.62f, 0.34f)
+                     : layer == MazeChaser.LayerF2 ? new Color(0.62f, 0.82f, 1f)
+                                                   : new Color(0.55f, 0.95f, 0.72f);
+        HudBox(r, 12f * s, new Color(0.02f, 0.04f, 0.06f, 0.55f), new Color(accent.r, accent.g, accent.b, 0.42f), Mathf.Max(1f, 1.2f * s), true);
+        HudText(r, line, hudCenterStyle, accent);
+    }
+
+    void DrawResultPanel()
+    {
+        if (!HasLost && !HasWon) return;
+        float s = hudScale;
+        GUI.color = new Color(0f, 0f, 0f, 0.62f);
+        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), white);
+        GUI.color = Color.white;
+
+        float w = 560f * s, h = 300f * s;
+        Rect panel = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
+        Color accent = HasWon ? new Color(0.45f, 1f, 0.60f) : new Color(1f, 0.42f, 0.36f);
+        HudBox(panel, 18f * s, new Color(0.02f, 0.04f, 0.06f, 0.94f), new Color(accent.r, accent.g, accent.b, 0.55f), Mathf.Max(2f, 2f * s), true);
+
+        GUIStyle big = HudStyle(Mathf.RoundToInt(44f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
+        GUIStyle mid = HudStyle(Mathf.RoundToInt(22f * s), FontStyle.Normal, TextAnchor.MiddleCenter);
+        GUIStyle hint = HudStyle(Mathf.RoundToInt(20f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
+
+        string title = HasWon ? "逃出来了" : (LoseReason == LoseCause.Caught ? "被追猎者抓住了" : "时间到");
+        HudText(new Rect(panel.x, panel.y + 30f * s, panel.width, 60f * s), title, big, accent);
+
+        int sec = Mathf.Max(0, Mathf.FloorToInt(Elapsed));
+        string t = string.Format("{0}:{1:00}", sec / 60, sec % 60);
+        HudText(new Rect(panel.x, panel.y + 108f * s, panel.width, 32f * s),
+            "存活 " + t + "　·　抵达 " + FloorLabel(PlayerLayer()), mid, new Color(0.92f, 0.95f, 0.98f));
+        HudText(new Rect(panel.x, panel.y + 148f * s, panel.width, 32f * s),
+            "道具 " + itemsUsed + " 次　·　机关 " + hazardsUsed + " 次　·　剩余生命 " + Hearts, mid, new Color(0.78f, 0.84f, 0.88f));
+        HudText(new Rect(panel.x, panel.y + 212f * s, panel.width, 40f * s),
+            "按 R " + (HasWon ? "再来一局" : "重新开始"), hint, new Color(1f, 0.86f, 0.55f));
+    }
+
     void DrawHudV41()
     {
         float s = Mathf.Clamp(Mathf.Min(Screen.width / 1920f, Screen.height / 1080f), 0.5f, 2f);
         EnsureHudLayout(s);
+        DrawFloorBadge();
+        DrawMiniMap();
 
         float cx = Screen.width * 0.5f;
         float sw = Screen.width;
@@ -2526,6 +2844,9 @@ Vector3 PickSpawnCell()
         }
 
         // —— 陷阱交互提示 / 状态 ——
+        DrawItemBar();
+        DrawHazardPrompt();
+
         if (IsPlaying && trapNear != null)
         {
             float pulse = 0.85f + 0.15f * Mathf.Sin(Time.time * 6.2f);
@@ -2661,35 +2982,6 @@ Vector3 PickSpawnCell()
             smallStyle.alignment = TextAnchor.MiddleLeft;
         }
 
-        if (HasLost)
-        {
-            GUI.color = new Color(0f, 0f, 0f, 0.55f);
-            GUI.DrawTexture(new Rect(0f, Screen.height * 0.5f - 90f, Screen.width, 180f), white);
-            GUI.color = Color.white;
-            centerStyle.normal.textColor = new Color(1f, 0.4f, 0.35f);
-            string title = LoseReason == LoseCause.Caught ? "被追猎者抓住了" : "时间到，你被困在迷宫里了";
-            GUI.Label(new Rect(0f, Screen.height * 0.5f - 70f, Screen.width, 60f), title, centerStyle);
-            smallStyle.alignment = TextAnchor.MiddleCenter;
-            smallStyle.normal.textColor = Color.white;
-            string sub = LoseReason == LoseCause.Caught
-                ? "生命耗尽　·　按 R 重新开始"
-                : "按 R 重新开始";
-            GUI.Label(new Rect(0f, Screen.height * 0.5f + 10f, Screen.width, 40f), sub, smallStyle);
-            smallStyle.alignment = TextAnchor.MiddleLeft;
-        }
-
-        if (HasWon)
-        {
-            GUI.color = new Color(0f, 0f, 0f, 0.55f);
-            GUI.DrawTexture(new Rect(0f, Screen.height * 0.5f - 90f, Screen.width, 180f), white);
-            GUI.color = Color.white;
-            centerStyle.normal.textColor = new Color(0.45f, 1f, 0.55f);
-            GUI.Label(new Rect(0f, Screen.height * 0.5f - 70f, Screen.width, 60f), "逃出来了！", centerStyle);
-            smallStyle.alignment = TextAnchor.MiddleCenter;
-            smallStyle.normal.textColor = Color.white;
-            GUI.Label(new Rect(0f, Screen.height * 0.5f + 10f, Screen.width, 40f),
-                "用时 " + Elapsed.ToString("0") + " 秒　·　生命 " + Hearts + "/" + Mathf.Max(1, playerHearts) + "　·　按 R 再来一局", smallStyle);
-            smallStyle.alignment = TextAnchor.MiddleLeft;
-        }
+        DrawResultPanel();
     }
 }

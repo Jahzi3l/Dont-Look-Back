@@ -1,0 +1,140 @@
+using UnityEngine;
+
+/// <summary>
+/// 手电：F 开关，电量随时间消耗。
+/// 满电 100、开局 65、每秒 0.4；开灯 12m、关灯 4m 微光；
+/// 低于 20% 闪烁，低于 5% 自动熄灭；拾取电池 +30%。
+/// </summary>
+public class MazeFlashlight : MonoBehaviour
+{
+    public float maxCharge = 100f;
+    public float startCharge = 65f;
+    public float drainPerSecond = 0.4f;
+    public float rangeOn = 12f;
+    public float rangeOff = 4f;
+    public float lowThreshold = 20f;
+    public float cutOffThreshold = 5f;
+    public float spotAngle = 46f;
+    public float intensityOn = 2.4f;
+    public float intensityOff = 0.18f;
+
+    public float Charge { get; private set; }
+    public bool IsOn { get; private set; }
+    public float Charge01 { get { return maxCharge > 0f ? Mathf.Clamp01(Charge / maxCharge) : 0f; } }
+
+    Light spot;
+    float flickerSeed;
+    bool exhausted;
+
+    void Awake()
+    {
+        Charge = Mathf.Clamp(startCharge, 0f, maxCharge);
+        flickerSeed = Random.value * 10f;
+        BuildLight();
+    }
+
+    void BuildLight()
+    {
+        Transform old = transform.Find("Flashlight");
+        if (old != null) DestroyImmediate(old.gameObject);
+
+        GameObject go = new GameObject("Flashlight");
+        go.transform.SetParent(transform, false);
+        go.transform.localPosition = new Vector3(0.18f, 1.32f, 0.28f);
+        go.transform.localRotation = Quaternion.identity;
+
+        spot = go.AddComponent<Light>();
+        spot.type = LightType.Spot;
+        spot.color = new Color(1f, 0.94f, 0.82f);
+        spot.range = rangeOff;
+        spot.spotAngle = spotAngle;
+        spot.intensity = intensityOff;
+        spot.shadows = LightShadows.Soft;
+        spot.renderMode = LightRenderMode.Auto;
+    }
+
+    void Update()
+    {
+        if (Input.GetKeyDown(KeyCode.F)) Toggle();
+
+        if (IsOn && Charge > 0f)
+        {
+            Charge = Mathf.Max(0f, Charge - drainPerSecond * Time.deltaTime);
+            if (Charge <= cutOffThreshold)
+            {
+                Charge = 0f;
+                SetOn(false);
+                exhausted = true;
+            }
+        }
+
+        if (exhausted && Charge > cutOffThreshold) exhausted = false;
+        ApplyVisual();
+    }
+
+    public void Toggle()
+    {
+        if (!IsOn && (Charge <= cutOffThreshold || exhausted)) return;
+        SetOn(!IsOn);
+    }
+
+    public void SetOn(bool on)
+    {
+        IsOn = on;
+        ApplyVisual();
+    }
+
+    /// <summary>拾取电池：+30%，上限 100。</summary>
+    public void AddCharge(float amount)
+    {
+        Charge = Mathf.Clamp(Charge + amount, 0f, maxCharge);
+        if (Charge > cutOffThreshold) exhausted = false;
+    }
+
+    /// <summary>新一局开始：回到开局电量，手电关闭。</summary>
+    public void ResetCharge()
+    {
+        Charge = Mathf.Clamp(startCharge, 0f, maxCharge);
+        IsOn = false;
+        exhausted = false;
+        ApplyVisual();
+    }
+
+    void ApplyVisual()
+    {
+        if (spot == null) return;
+
+        float targetRange = IsOn ? rangeOn : rangeOff;
+        float targetIntensity = IsOn ? intensityOn : intensityOff;
+
+        if (IsOn && Charge < lowThreshold)
+        {
+            float k = 1f - Mathf.Clamp01(Charge / lowThreshold);
+            float f = Mathf.PerlinNoise(Time.time * (10f + 8f * k), flickerSeed);
+            targetIntensity *= Mathf.Lerp(0.35f, 1f, f) * (1f - 0.25f * k);
+            targetRange *= Mathf.Lerp(0.65f, 1f, f);
+        }
+
+        spot.range = Mathf.Lerp(spot.range, targetRange, 12f * Time.deltaTime);
+        spot.intensity = Mathf.Lerp(spot.intensity, targetIntensity, 14f * Time.deltaTime);
+    }
+
+    void OnGUI()
+    {
+        float s = Mathf.Clamp(Screen.height / 720f, 0.8f, 2.2f);
+        float w = 190f * s;
+        float h = 10f * s;
+        Rect bar = new Rect(42f * s, Screen.height - 150f * s, w, h);
+
+        GUI.color = new Color(0f, 0f, 0f, 0.45f);
+        GUI.DrawTexture(new Rect(bar.x - 2f, bar.y - 2f, bar.width + 4f, bar.height + 4f), Texture2D.whiteTexture);
+
+        float ratio = Charge01;
+        GUI.color = ratio < 0.2f ? new Color(1f, 0.36f, 0.28f) : new Color(0.55f, 0.9f, 1f);
+        GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * ratio, bar.height), Texture2D.whiteTexture);
+
+        GUI.color = Color.white;
+        GUI.Label(new Rect(bar.x, bar.y - 22f * s, 240f * s, 20f * s),
+            "手电 " + Mathf.RoundToInt(ratio * 100f) + "%" + (IsOn ? " · 开" : " · 关") + "   [F]");
+    }
+}

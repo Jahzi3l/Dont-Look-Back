@@ -1,0 +1,545 @@
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+/// <summary>
+/// 41×41 三层废弃医院骨架生成器（第 4 步）。
+/// 楼板、外墙、房间环墙、中庭挑空、3 座实体楼梯、36 扇门、房间内隔断。
+/// 菜单 Tools/House/5 全量重建，幂等。
+/// </summary>
+public static class HospitalShellBuilder
+{
+    const string ShellName = "Shell41";
+    const string MenuPath = "Tools/House/5 重建 41×41 三层骨架";
+    const float FloorTilesPerMeter = 12f / 66f;
+    const float CeilTilesPerMeter = 33f / 66f;
+    const float SlabInset = 0.05f;
+    const float MainTread = 0.45f;
+    const float DownTread = 0.35f;
+    const float EdgeTread = 0.3f;
+    const float Riser = GridSpec.FloorH / GridSpec.StairRisers;
+
+    static Material _wall, _floor, _ceil, _trim, _door, _concrete;
+
+    [MenuItem(MenuPath, false, 0)]
+    public static void Build()
+    {
+        if (EditorApplication.isPlayingOrWillChangePlaymode)
+        {
+            EditorUtility.DisplayDialog("骨架生成", "请先退出播放模式。", "好");
+            return;
+        }
+
+        Scene scene = SceneManager.GetActiveScene();
+        if (!scene.IsValid() || string.IsNullOrEmpty(scene.path))
+        {
+            EditorUtility.DisplayDialog("骨架生成", "当前场景没有保存路径。", "好");
+            return;
+        }
+        if (!scene.path.Replace('\\', '/').EndsWith("SampleScene.unity"))
+        {
+            if (!EditorUtility.DisplayDialog("骨架生成", "当前不是 SampleScene，仍要继续？", "继续", "取消")) return;
+        }
+
+        EnsureMaterials();
+        int removed = CleanOld(scene);
+
+        GameObject mazeRoot = GameObject.Find("MazeRoot");
+        if (mazeRoot == null)
+        {
+            Debug.LogError("[Shell41] 场景里没有 MazeRoot。");
+            return;
+        }
+
+        Transform walls = NewChild(mazeRoot.transform, "Walls").transform;
+        Transform shell = NewChild(mazeRoot.transform, ShellName).transform;
+        Transform slabs = NewChild(shell, "Slabs").transform;
+        Transform lintels = NewChild(shell, "Lintels").transform;
+        Transform stairs = NewChild(shell, "Stairs").transform;
+        Transform doors = NewChild(shell, "Doors").transform;
+        Transform parts = NewChild(shell, "Partitions").transform;
+
+        int slabCount = BuildSlabs(slabs);
+        int outerCount = BuildOuterWalls(walls);
+        int ringCount = BuildDistrictRings(walls, lintels);
+        int stairCount = BuildStairs(stairs);
+        int doorCount = BuildDoors(doors);
+        int partCount = BuildPartitions(parts);
+        int staticCount = MarkStatic(mazeRoot);
+
+        EditorSceneManager.MarkSceneDirty(scene);
+        EditorSceneManager.SaveScene(scene, scene.path);
+        AssetDatabase.SaveAssets();
+        Debug.Log(string.Format(
+            "[Shell41] 重建完成：楼板 {0}、外墙 {1}、环墙 {2}、楼梯件 {3}、门 {4}、隔断 {5}；清理 {6} 个旧对象；场景 {7}",
+            slabCount, outerCount, ringCount, stairCount, doorCount, partCount, removed, scene.path));
+        Debug.Log("[Shell41] 静态合批标记：" + staticCount + " 个 MeshRenderer");
+    }
+
+    static int MarkStatic(GameObject root)
+    {
+        int n = 0;
+        foreach (MeshRenderer r in root.GetComponentsInChildren<MeshRenderer>(true))
+        {
+            GameObjectUtility.SetStaticEditorFlags(r.gameObject, StaticEditorFlags.BatchingStatic);
+            n++;
+        }
+        return n;
+    }
+
+    // ---------- 材质 ----------
+
+    static void EnsureMaterials()
+    {
+        _wall = HospitalMaterials.Wall();
+        _floor = HospitalMaterials.Floor();
+        _ceil = HospitalMaterials.Ceil();
+        _trim = HospitalMaterials.Trim();
+        _door = HospitalMaterials.Door();
+        _concrete = HospitalMaterials.Concrete();
+    }
+
+    // ---------- 楼板 ----------
+
+    static int BuildSlabs(Transform p)
+    {
+        int n = 0;
+        float a = SlabInset;
+        float b = GridSpec.Size - SlabInset;
+        Rect notch = GridSpec.MainNotch;
+
+        n += SlabBox(p, "B1_Core", a, b, a, b, -4.5f, -4.25f, _concrete, 0f);
+        n += SlabBox(p, "B1_Floor", a, b, a, b, -4.25f, -4.2f, _floor, FloorTilesPerMeter);
+
+        // F1：中庭挑空 32..50，主梯平台与桥作为岛板保留
+        Rect[] f1Holes = { GridSpec.AtriumVoid };
+        Rect[] islands = { GridSpec.MainLanding, GridSpec.MainBridge };
+        n += SlabLayer(p, "F1_Core", -0.3f, -0.05f, _concrete, 0f, f1Holes, islands);
+        n += SlabLayer(p, "F1_Floor", -0.05f, 0f, _floor, FloorTilesPerMeter, f1Holes, islands);
+
+        // F1 吊顶 / F2 楼板：挑空 + 主梯穿出缺口 + 两个边梯井
+        Rect[] upperHoles =
+        {
+            GridSpec.AtriumVoid, notch,
+            GridSpec.EdgeStairWellNW, GridSpec.EdgeStairWellSE
+        };
+        n += SlabLayer(p, "F1_Ceiling", 3.87f, 3.9f, _ceil, CeilTilesPerMeter, upperHoles, null);
+        n += SlabLayer(p, "F2_Core", 3.9f, 4.15f, _concrete, 0f, upperHoles, null);
+        n += SlabLayer(p, "F2_Floor", 4.15f, 4.2f, _floor, FloorTilesPerMeter, upperHoles, null);
+
+        n += SlabBox(p, "F2_Ceiling", a, b, a, b, 8.07f, 8.1f, _ceil, CeilTilesPerMeter);
+        n += SlabBox(p, "Roof_Core", a, b, a, b, 8.1f, 8.4f, _concrete, 0f);
+        return n;
+    }
+
+    static int SlabLayer(Transform p, string name, float y0, float y1, Material mat, float tpm, Rect[] holes, Rect[] islands)
+    {
+        float a = SlabInset;
+        float b = GridSpec.Size - SlabInset;
+        var rects = new List<Rect>();
+        rects.Add(new Rect(a, a, b - a, b - a));
+        for (int i = 0; i < holes.Length; i++) Carve(rects, holes[i]);
+
+        int n = 0;
+        for (int i = 0; i < rects.Count; i++)
+        {
+            Rect r = rects[i];
+            if (r.width < 0.02f || r.height < 0.02f) continue;
+            n += SlabBox(p, name + "_" + i, r.xMin, r.xMax, r.yMin, r.yMax, y0, y1, mat, tpm);
+        }
+        if (islands != null)
+        {
+            for (int i = 0; i < islands.Length; i++)
+            {
+                Rect r = islands[i];
+                n += SlabBox(p, name + "_Island" + i, r.xMin, r.xMax, r.yMin, r.yMax, y0, y1, mat, tpm);
+            }
+        }
+        return n;
+    }
+
+    static void Carve(List<Rect> rects, Rect hole)
+    {
+        var next = new List<Rect>();
+        for (int i = 0; i < rects.Count; i++)
+        {
+            Rect r = rects[i];
+            if (hole.xMax <= r.xMin || hole.xMin >= r.xMax || hole.yMax <= r.yMin || hole.yMin >= r.yMax)
+            {
+                next.Add(r);
+                continue;
+            }
+            float hx0 = Mathf.Max(r.xMin, hole.xMin);
+            float hx1 = Mathf.Min(r.xMax, hole.xMax);
+            float hz0 = Mathf.Max(r.yMin, hole.yMin);
+            float hz1 = Mathf.Min(r.yMax, hole.yMax);
+
+            if (hx0 > r.xMin) next.Add(new Rect(r.xMin, r.yMin, hx0 - r.xMin, r.height));
+            if (hx1 < r.xMax) next.Add(new Rect(hx1, r.yMin, r.xMax - hx1, r.height));
+            if (hz0 > r.yMin) next.Add(new Rect(hx0, r.yMin, hx1 - hx0, hz0 - r.yMin));
+            if (hz1 < r.yMax) next.Add(new Rect(hx0, hz1, hx1 - hx0, r.yMax - hz1));
+        }
+        rects.Clear();
+        rects.AddRange(next);
+    }
+
+    static int SlabBox(Transform p, string name, float x0, float x1, float z0, float z1, float y0, float y1, Material mat, float tpm)
+    {
+        GameObject go = MakeBox(p, name, x0, x1, z0, z1, y0, y1, mat);
+        if (tpm > 0f)
+        {
+            MeshRenderer mr = go.GetComponent<MeshRenderer>();
+            MaterialPropertyBlock mpb = new MaterialPropertyBlock();
+            mr.GetPropertyBlock(mpb);
+            mpb.SetVector("_MainTex_ST", new Vector4((x1 - x0) * tpm, (z1 - z0) * tpm, x0 * tpm, z0 * tpm));
+            mr.SetPropertyBlock(mpb);
+        }
+        return 1;
+    }
+
+    // ---------- 外墙与环墙 ----------
+
+    static int BuildOuterWalls(Transform parent)
+    {
+        int n = 0;
+        for (int layer = 0; layer < GridSpec.LayerCount; layer++)
+        {
+            float y0 = GridSpec.FloorY(layer);
+            for (int x = 0; x < GridSpec.N; x++)
+            {
+                for (int z = 0; z < GridSpec.N; z++)
+                {
+                    if (!GridSpec.IsOuterWallCell(x, z)) continue;
+                    float cx = (x + 0.5f) * GridSpec.Cell;
+                    float cz = (z + 0.5f) * GridSpec.Cell;
+                    n += Box(parent, "Outer_" + layer + "_" + x + "_" + z,
+                        cx - 1f, cx + 1f, cz - 1f, cz + 1f, y0, y0 + GridSpec.NetH, _wall);
+                }
+            }
+        }
+        return n;
+    }
+
+    static int BuildDistrictRings(Transform walls, Transform lintels)
+    {
+        int n = 0;
+        for (int d = 0; d < GridSpec.Districts.Length; d++)
+        {
+            RectInt r = GridSpec.Districts[d];
+            bool atrium = (d == GridSpec.DistrictAtrium);
+            for (int layer = 0; layer < GridSpec.LayerCount; layer++)
+            {
+                float y0 = GridSpec.FloorY(layer);
+                for (int x = r.xMin; x < r.xMax; x++)
+                {
+                    for (int z = r.yMin; z < r.yMax; z++)
+                    {
+                        if (x > r.xMin && x < r.xMax - 1 && z > r.yMin && z < r.yMax - 1) continue;
+                        bool door = !atrium && GridSpec.IsDoorCell(d, x, z);
+                        bool opening = atrium && GridSpec.IsAtriumOpeningCell(x, z);
+                        if (opening) continue;
+
+                        float cx = (x + 0.5f) * GridSpec.Cell;
+                        float cz = (z + 0.5f) * GridSpec.Cell;
+                        if (!door)
+                        {
+                            n += Box(walls, "Ring_" + GridSpec.DistrictNames[d] + "_" + layer + "_" + x + "_" + z,
+                                cx - 1f, cx + 1f, cz - 1f, cz + 1f, y0, y0 + GridSpec.NetH, _wall);
+                            continue;
+                        }
+                        float clear = GridSpec.DoorHeight;
+                        float lintel = GridSpec.NetH - clear;
+                        if (lintel > 0.02f)
+                        {
+                            n += Box(lintels, "Lintel_" + GridSpec.DistrictNames[d] + "_" + layer + "_" + x + "_" + z,
+                                cx - 1f, cx + 1f, cz - 1f, cz + 1f, y0 + clear, y0 + GridSpec.NetH, _wall);
+                        }
+                    }
+                }
+            }
+        }
+        return n;
+    }
+
+    // ---------- 楼梯 ----------
+
+    static int BuildStairs(Transform p)
+    {
+        int n = 0;
+        n += BuildMainStair(p);
+        n += BuildEdgeStair(p, "NW", 4f, 6f, 10f, 4f, 6f);
+        n += BuildEdgeStair(p, "SE", 76f, 78f, 78f, 72f, 76f);
+        return n;
+    }
+
+    static int BuildMainStair(Transform p)
+    {
+        int n = 0;
+        n += Box(p, "Main_Landing", 38f, 44f, 39f, 43f, -0.3f, 0f, _concrete);
+        n += Box(p, "Main_Bridge", 44f, 50f, 39f, 43f, -0.3f, 0f, _concrete);
+
+        for (int i = 0; i < 20; i++)
+        {
+            float z0 = 43f + i * MainTread;
+            n += Box(p, "Main_Up_" + i, 39f, 43f, z0, z0 + MainTread, 0f, (i + 1) * Riser, _concrete);
+        }
+        for (int i = 0; i < 20; i++)
+        {
+            float z1 = 39f - i * DownTread;
+            n += Box(p, "Main_Down_" + i, 39f, 43f, z1 - DownTread, z1, -4.2f, -(i + 1) * Riser, _concrete);
+        }
+
+        n += SlopedRail(p, "Main_Rail_Up_W", 39f, 43f, 52f, 0f, 4.2f);
+        n += SlopedRail(p, "Main_Rail_Up_E", 43f, 43f, 52f, 0f, 4.2f);
+        n += SlopedRail(p, "Main_Rail_Down_W", 39f, 32f, 39f, -4.2f, 0f);
+        n += SlopedRail(p, "Main_Rail_Down_E", 43f, 32f, 39f, -4.2f, 0f);
+
+        n += Box(p, "Main_Rail_Landing_W", 37.96f, 38.04f, 39f, 43f, 1.0f, 1.1f, _trim);
+        n += Box(p, "Main_Rail_Bridge_N", 44f, 50f, 42.96f, 43.04f, 1.0f, 1.1f, _trim);
+        n += Box(p, "Main_Rail_Bridge_S", 44f, 50f, 38.96f, 39.04f, 1.0f, 1.1f, _trim);
+
+        // F2 中庭四边护栏（北侧留出主梯口）
+        n += Box(p, "Guard_F2_S", 38f, 44f, 31.96f, 32.04f, 4.2f, 5.3f, _trim);
+        n += Box(p, "Guard_F2_W", 31.96f, 32.04f, 38f, 44f, 4.2f, 5.3f, _trim);
+        n += Box(p, "Guard_F2_E", 49.96f, 50.04f, 38f, 44f, 4.2f, 5.3f, _trim);
+        n += Box(p, "Guard_F2_N1", 38f, 39f, 49.96f, 50.04f, 4.2f, 5.3f, _trim);
+        n += Box(p, "Guard_F2_N2", 43f, 44f, 49.96f, 50.04f, 4.2f, 5.3f, _trim);
+        return n;
+    }
+
+    static int BuildEdgeStair(Transform p, string name, float x0, float x1, float zBottom, float zTop, float railX)
+    {
+        int n = 0;
+        float dir = Mathf.Sign(zTop - zBottom);
+        for (int i = 0; i < 20; i++)
+        {
+            float zA = zBottom + dir * i * EdgeTread;
+            float zB = zA + dir * EdgeTread;
+            n += Box(p, name + "_Step_" + i, x0, x1,
+                Mathf.Min(zA, zB), Mathf.Max(zA, zB), 0f, (i + 1) * Riser, _concrete);
+        }
+
+        float zLo = Mathf.Min(zBottom, zTop);
+        float zHi = Mathf.Max(zBottom, zTop);
+        float yLo = (zBottom < zTop) ? 0f : GridSpec.FloorH;
+        float yHi = (zBottom < zTop) ? GridSpec.FloorH : 0f;
+        n += SlopedRail(p, name + "_Rail", railX, zLo, zHi, yLo, yHi);
+        return n;
+    }
+
+    static int SlopedRail(Transform p, string name, float x, float z0, float z1, float y0, float y1)
+    {
+        int n = 0;
+        float dz = z1 - z0;
+        float dy = y1 - y0;
+        float len = Mathf.Sqrt(dz * dz + dy * dy);
+        float ang = -Mathf.Atan2(dy, dz) * Mathf.Rad2Deg;
+
+        GameObject rail = MakeBox(p, name, x - 0.04f, x + 0.04f, 0f, len, 0f, 0.08f, _trim);
+        rail.transform.localPosition = new Vector3(x, (y0 + y1) * 0.5f + 1.05f, (z0 + z1) * 0.5f);
+        rail.transform.localScale = new Vector3(0.08f, 0.08f, len);
+        rail.transform.localRotation = Quaternion.Euler(ang, 0f, 0f);
+        n++;
+
+        for (int i = 0; i <= 4; i++)
+        {
+            float t = i / 4f;
+            float z = Mathf.Lerp(z0, z1, t);
+            float y = Mathf.Lerp(y0, y1, t);
+            n += Box(p, name + "_P" + i, x - 0.04f, x + 0.04f, z - 0.04f, z + 0.04f, y, y + 1.1f, _trim);
+        }
+        return n;
+    }
+
+    // ---------- 门 ----------
+
+    static int BuildDoors(Transform p)
+    {
+        int n = 0;
+        for (int i = 0; i < GridSpec.DoorGaps.Length; i++)
+        {
+            GridSpec.DoorGap g = GridSpec.DoorGaps[i];
+            RectInt r = GridSpec.Districts[g.District];
+            bool alongX = (g.Z == r.yMin || g.Z == r.yMax - 1);
+            float cx = (g.X + 0.5f) * GridSpec.Cell;
+            float cz = (g.Z + 0.5f) * GridSpec.Cell;
+            float roomX = (r.x + r.width * 0.5f) * GridSpec.Cell;
+            float roomZ = (r.y + r.height * 0.5f) * GridSpec.Cell;
+
+            for (int layer = 0; layer < GridSpec.LayerCount; layer++)
+            {
+                float fy = GridSpec.FloorY(layer);
+                string tag = "Door_" + GridSpec.DistrictNames[g.District] + "_" + g.X + "_" + g.Z + "_L" + layer;
+
+                if (alongX)
+                {
+                    n += Box(p, tag + "_J1", cx - 1f, cx - 0.9f, cz - 1f, cz + 1f, fy, fy + 2.1f, _trim);
+                    n += Box(p, tag + "_J2", cx + 0.9f, cx + 1f, cz - 1f, cz + 1f, fy, fy + 2.1f, _trim);
+                    n += Box(p, tag + "_Head", cx - 0.95f, cx + 0.95f, cz - 1f, cz + 1f, fy + 2.05f, fy + 2.15f, _trim);
+                }
+                else
+                {
+                    n += Box(p, tag + "_J1", cx - 1f, cx + 1f, cz - 1f, cz - 0.9f, fy, fy + 2.1f, _trim);
+                    n += Box(p, tag + "_J2", cx - 1f, cx + 1f, cz + 0.9f, cz + 1f, fy, fy + 2.1f, _trim);
+                    n += Box(p, tag + "_Head", cx - 1f, cx + 1f, cz - 0.95f, cz + 0.95f, fy + 2.05f, fy + 2.15f, _trim);
+                }
+
+                float ang;
+                Vector3 hinge;
+                Vector3 local;
+                Vector3 scale;
+                if (alongX)
+                {
+                    hinge = new Vector3(cx - 0.9f, fy, cz);
+                    ang = (roomZ > cz) ? -25f : 25f;
+                    local = new Vector3(0.45f, 1.025f, 0f);
+                    scale = new Vector3(0.9f, 2.05f, 0.05f);
+                }
+                else
+                {
+                    hinge = new Vector3(cx, fy, cz - 0.9f);
+                    ang = (roomX > cx) ? 25f : -25f;
+                    local = new Vector3(0f, 1.025f, 0.45f);
+                    scale = new Vector3(0.05f, 2.05f, 0.9f);
+                }
+                n += Leaf(p, tag + "_Leaf", hinge, ang, local, scale);
+            }
+        }
+        return n;
+    }
+
+    static int Leaf(Transform p, string name, Vector3 hinge, float ang, Vector3 local, Vector3 scale)
+    {
+        GameObject pivot = new GameObject(name + "_Pivot");
+        pivot.transform.SetParent(p, false);
+        pivot.transform.localPosition = hinge;
+        pivot.transform.localRotation = Quaternion.Euler(0f, ang, 0f);
+
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        go.name = name;
+        go.transform.SetParent(pivot.transform, false);
+        go.transform.localPosition = local;
+        go.transform.localScale = scale;
+        go.GetComponent<MeshRenderer>().sharedMaterial = _door;
+        return 1;
+    }
+
+    // ---------- 房间内隔断 ----------
+
+    static int BuildPartitions(Transform p)
+    {
+        int n = 0;
+        for (int d = 0; d < GridSpec.Districts.Length; d++)
+        {
+            if (d == GridSpec.DistrictAtrium) continue;
+            RectInt r = GridSpec.Districts[d];
+            float x0 = (r.xMin + 1) * GridSpec.Cell;
+            float x1 = (r.xMax - 1) * GridSpec.Cell;
+            float z0 = (r.yMin + 1) * GridSpec.Cell;
+            float z1 = (r.yMax - 1) * GridSpec.Cell;
+            float zc = z0 + (z1 - z0) * 0.6f;
+            float gx = x0 + (x1 - x0) * 0.3f;
+
+            for (int layer = 0; layer < GridSpec.LayerCount; layer++)
+            {
+                float fy = GridSpec.FloorY(layer);
+                string tag = "Part_" + GridSpec.DistrictNames[d] + "_L" + layer;
+                n += Box(p, tag + "_A", x0, gx - 1f, zc - 0.1f, zc + 0.1f, fy, fy + GridSpec.NetH, _wall);
+                n += Box(p, tag + "_B", gx + 1f, x1, zc - 0.1f, zc + 0.1f, fy, fy + GridSpec.NetH, _wall);
+                n += Box(p, tag + "_Lintel", gx - 1f, gx + 1f, zc - 0.1f, zc + 0.1f, fy + 2.1f, fy + GridSpec.NetH, _wall);
+            }
+        }
+        return n;
+    }
+
+    // ---------- 清理 ----------
+
+    static int CleanOld(Scene scene)
+    {
+        int n = 0;
+        GameObject mazeRoot = GameObject.Find("MazeRoot");
+        if (mazeRoot != null)
+        {
+            n += KillChild(mazeRoot.transform, "Walls");
+            n += KillChild(mazeRoot.transform, "UpperFloor");
+            n += KillChild(mazeRoot.transform, "Doors");
+            n += KillChild(mazeRoot.transform, "HospitalProps");
+            n += KillChild(mazeRoot.transform, "InteriorLights");
+            n += KillChild(mazeRoot.transform, ShellName);
+            n += KillChild(mazeRoot.transform, "Floor");
+            n += KillChild(mazeRoot.transform, "Ceiling");
+            n += KillChild(mazeRoot.transform, "MazeGoal");
+        }
+
+        string[] prefixes = { "HallLamp_", "HallLight_", "RoomLamp_", "RoomLight_", "ExitSign_" };
+        GameObject[] roots = scene.GetRootGameObjects();
+        for (int i = 0; i < roots.Length; i++)
+        {
+            GameObject root = roots[i];
+            if (root == null) continue;
+            if (root.name == "Floor" || root.name == "Ceiling" || root.name == "MazeGoal")
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                n++;
+                continue;
+            }
+            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            for (int j = 0; j < all.Length; j++)
+            {
+                Transform t = all[j];
+                if (t == null || t == root.transform) continue;
+                for (int k = 0; k < prefixes.Length; k++)
+                {
+                    if (t.name.StartsWith(prefixes[k]))
+                    {
+                        UnityEngine.Object.DestroyImmediate(t.gameObject);
+                        n++;
+                        break;
+                    }
+                }
+            }
+        }
+        return n;
+    }
+
+    static int KillChild(Transform parent, string childName)
+    {
+        int n = 0;
+        for (int i = parent.childCount - 1; i >= 0; i--)
+        {
+            Transform c = parent.GetChild(i);
+            if (c.name == childName)
+            {
+                UnityEngine.Object.DestroyImmediate(c.gameObject);
+                n++;
+            }
+        }
+        return n;
+    }
+
+    static GameObject NewChild(Transform parent, string name)
+    {
+        GameObject go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        return go;
+    }
+
+    static int Box(Transform p, string name, float x0, float x1, float z0, float z1, float y0, float y1, Material mat)
+    {
+        MakeBox(p, name, x0, x1, z0, z1, y0, y1, mat);
+        return 1;
+    }
+
+    static GameObject MakeBox(Transform p, string name, float x0, float x1, float z0, float z1, float y0, float y1, Material mat)
+    {
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        go.name = name;
+        go.transform.SetParent(p, false);
+        go.transform.localPosition = new Vector3((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f);
+        go.transform.localScale = new Vector3(x1 - x0, y1 - y0, z1 - z0);
+        go.GetComponent<MeshRenderer>().sharedMaterial = mat;
+        return go;
+    }
+}

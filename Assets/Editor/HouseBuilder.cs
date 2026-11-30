@@ -162,7 +162,7 @@ public class HouseBuilder
         if (mazeRoot == null) { Debug.LogError("[House] MazeRoot not found"); return; }
 
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = new Color(0.40f, 0.42f, 0.48f);
+        RenderSettings.ambientLight = new Color(0.145f, 0.160f, 0.155f);
         RenderSettings.ambientIntensity = 1f;
 
         var old = mazeRoot.transform.Find("InteriorLights");
@@ -186,8 +186,8 @@ public class HouseBuilder
             l.type = LightType.Spot;
             l.spotAngle = 160f;
             l.range = 13f;
-            l.intensity = 1.55f;
-            l.color = new Color(1f, 0.93f, 0.82f);
+            l.intensity = 1.75f;
+            l.color = new Color(0.78f, 0.90f, 1.00f);
             l.shadows = LightShadows.None;
             go.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
         }

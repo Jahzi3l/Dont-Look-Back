@@ -7,6 +7,7 @@ public class MazePlayerController : MonoBehaviour
     public float sprintSpeed = 9f;
     public float fatigueSpeed = 4.2f;
     public float turnSpeed = 720f;
+    [HideInInspector] public float boostMul = 1f;
     public float gravity = -22f;
     public Transform viewCamera;
     [Tooltip("初始机位（相对角色），只用来决定镜头距离和初始俯角；运行时镜头由鼠标绕角色旋转。")]
@@ -185,6 +186,7 @@ public class MazePlayerController : MonoBehaviour
         float speed = IsSprinting ? sprintSpeed : (IsFatigued ? fatigueSpeed : moveSpeed);
         // 蹲着操作陷阱时挪不快：要像在拧机关，而不是蹲着滑步
         speed *= Mathf.Lerp(1f, 0.32f, TrapInteractK);
+        speed *= boostMul;
 
         if (controller.isGrounded && verticalSpeed < 0f) verticalSpeed = -2f;
         verticalSpeed += gravity * Time.deltaTime;
