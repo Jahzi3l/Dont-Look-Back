@@ -22,7 +22,8 @@ public partial class SurvivorRig : MonoBehaviour
     static readonly Color C_PACK        = new Color(0.10f, 0.28f, 0.32f);   // 深青背包
     static readonly Color C_PACK_DARK   = new Color(0.05f, 0.16f, 0.19f);
     static readonly Color C_STRAP       = new Color(0.28f, 0.19f, 0.11f);
-    static readonly Color C_ACCENT      = new Color(0.40f, 0.95f, 1.00f);   // 头灯 / 背包灯条
+    static readonly Color C_ACCENT      = new Color(0.40f, 0.95f, 1.00f);   // 头灯
+    static readonly Color C_REFLECT     = new Color(0.55f, 0.60f, 0.61f);   // 背包反光条（银灰，不发光）
     static readonly Color C_EYE         = new Color(0.05f, 0.04f, 0.04f);
 
     // ---------------- 骨架 ----------------

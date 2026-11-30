@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -727,10 +727,10 @@ public partial class SurvivorRig
                   C_PACK_DARK, ProcSurface.Cloth, 0.13f);
         }
 
-        // 背面灯条（沿包背中线），俯视时是唯一的青色点
+        // 背面反光条（沿包背中线）：银灰不发光，手电扫过才亮
         Mesh light = BlockAt(new Vector3(0.030f, 0.070f, 0.006f), 0.35f, 12, 10);
         PartM("PackLight", torsoPivot, light, V3(0f, 0.270f, -0.324f), Quaternion.identity,
-              C_ACCENT, ProcSurface.Plain, 0.55f, 0f, true);
+              C_REFLECT, ProcSurface.Metal, 0.42f, 0.55f);
 
         // 横向压缩带 + 金属扣
         for (int i = 0; i < 2; i++)

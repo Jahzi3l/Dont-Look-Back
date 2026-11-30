@@ -125,6 +125,31 @@ public float spawnMaxFrac = 0.85f;
     private int braidedDoors;
     private int braidedDeadEnds;
     private Vector3 lastExitPos = new Vector3(-999f, 0f, -999f);
+    private Vector3 exitDoorPos;
+    private int exitWallX;
+    private int exitWallY;
+    private string exitGateLabel = "安全出口";
+
+    // ===== 出口：三扇实体安全出口，每局随机启用一扇 =====
+    struct ExitGateDef
+    {
+        public string label;
+        public float ax;
+        public float az;
+        public ExitGateDef(string label, float ax, float az)
+        {
+            this.label = label;
+            this.ax = ax;
+            this.az = az;
+        }
+    }
+
+    static readonly ExitGateDef[] ExitGates = new ExitGateDef[]
+    {
+        new ExitGateDef("门诊大厅正门", 41f, 3f),
+        new ExitGateDef("东南消防楼梯间", 79f, 79f),
+        new ExitGateDef("太平间后勤门", 3f, 79f),
+    };
 
     class FxRig
     {
@@ -370,7 +395,7 @@ void StartNewGame()
     }
 
     // ===== 出口 =====
-void PickExit(Vector3 spawnWorld)
+    void PickExit(Vector3 spawnWorld)
     {
         bool[,] open = MazeChaser.OpenGrid;
 
@@ -421,6 +446,187 @@ void PickExit(Vector3 spawnWorld)
             }
         }
 
+        int ex = -1, ey = -1;
+        string gateLabel = "安全出口";
+        int first = Random.Range(0, ExitGates.Length);
+        for (int attempt = 0; attempt < ExitGates.Length; attempt++)
+        {
+            ExitGateDef gate = ExitGates[(first + attempt) % ExitGates.Length];
+            if (FindGateCell(gate, open, dist, out ex, out ey))
+            {
+                gateLabel = gate.label;
+                break;
+            }
+            ex = -1;
+        }
+        if (ex < 0)
+        {
+            if (!PickRandomExitCell(open, dist, out ex, out ey)) return;
+        }
+
+        int wallX, wallY;
+        FindWallDirection(ex, ey, open, out wallX, out wallY);
+
+        exitPos = new Vector3(ex * cell + cell * 0.5f, 0.06f, ey * cell + cell * 0.5f);
+        exitDoorPos = new Vector3(
+            exitPos.x + wallX * (cell * 0.5f - 0.03f),
+            1.15f,
+            exitPos.z + wallY * (cell * 0.5f - 0.03f));
+        exitWallX = wallX;
+        exitWallY = wallY;
+        exitGateLabel = gateLabel;
+        lastExitPos = exitPos;
+        exitDistField = BuildDistanceFrom(ex, ey);
+        if (exitMarker != null) exitMarker.position = exitPos;
+        BuildExitFx();
+        Debug.Log(string.Format("[Maze] 出口：{0}，路径 {1:F1} 米，格 ({2},{3})，门朝 ({4},{5})",
+            gateLabel, dist[ex, ey] * cell, ex, ey, wallX, wallY));
+    }
+
+    // ===== 实体安全出口：双开防火门 + 门楣灯箱 + 门缝冷光 =====
+    void BuildExitGate()
+    {
+        Vector3 wallDir = new Vector3(exitWallX, 0f, exitWallY);
+        if (wallDir.sqrMagnitude < 0.01f) wallDir = Vector3.back;
+
+        GameObject root = new GameObject("ExitGate");
+        root.transform.SetParent(transform, false);
+        root.transform.position = new Vector3(exitDoorPos.x, 0f, exitDoorPos.z);
+        root.transform.rotation = Quaternion.LookRotation(-wallDir);
+
+        Material frameMat = MakeGateMaterial(new Color(0.05f, 0.085f, 0.07f), new Color(0.018f, 0.03f, 0.026f));
+        Material leafMat  = MakeGateMaterial(new Color(0.10f, 0.19f, 0.135f), new Color(0.03f, 0.085f, 0.05f));
+        Material glassMat = MakeGateMaterial(new Color(0.30f, 0.45f, 0.36f), new Color(0.06f, 0.16f, 0.09f));
+
+        MakeGateBox(root.transform, "FrameL",    new Vector3(-1.10f, 1.09f, -0.02f), new Vector3(0.10f, 2.18f, 0.10f), frameMat);
+        MakeGateBox(root.transform, "FrameR",    new Vector3( 1.10f, 1.09f, -0.02f), new Vector3(0.10f, 2.18f, 0.10f), frameMat);
+        MakeGateBox(root.transform, "FrameTop",  new Vector3(0f, 2.18f, -0.02f), new Vector3(2.30f, 0.10f, 0.10f), frameMat);
+        MakeGateBox(root.transform, "Threshold", new Vector3(0f, 0.025f, -0.02f), new Vector3(2.20f, 0.05f, 0.24f), frameMat);
+
+        GameObject leafL = MakeGateBox(root.transform, "LeafL", new Vector3(-0.52f, 1.02f, -0.06f), new Vector3(1.02f, 2.02f, 0.05f), leafMat);
+        GameObject leafR = MakeGateBox(root.transform, "LeafR", new Vector3( 0.52f, 1.02f, -0.06f), new Vector3(1.02f, 2.02f, 0.05f), leafMat);
+        leafL.transform.localRotation = Quaternion.Euler(0f, -6f, 0f);
+        leafR.transform.localRotation = Quaternion.Euler(0f,  6f, 0f);
+
+        MakeGateBox(leafL.transform, "GlassL", new Vector3(0f, 0.30f, 0.02f), new Vector3(0.60f, 0.55f, 0.012f), glassMat);
+        MakeGateBox(leafR.transform, "GlassR", new Vector3(0f, 0.30f, 0.02f), new Vector3(0.60f, 0.55f, 0.012f), glassMat);
+        MakeGateBox(leafL.transform, "BarL", new Vector3(0.12f, -0.08f, 0.035f), new Vector3(0.62f, 0.05f, 0.04f), frameMat);
+        MakeGateBox(leafR.transform, "BarR", new Vector3(-0.12f, -0.08f, 0.035f), new Vector3(0.62f, 0.05f, 0.04f), frameMat);
+
+        // 门楣灯箱：背板 + 自发光牌面（纯图形 + EXIT）
+        MakeGateBox(root.transform, "BoardBack", new Vector3(0f, 2.56f, -0.02f), new Vector3(0.78f, 0.44f, 0.05f), frameMat);
+        Material signMat = new Material(Shader.Find("Unlit/Texture"));
+        signMat.mainTexture = GetExitSignTexture();
+        GameObject board = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        board.name = "ExitBoard";
+        board.transform.SetParent(root.transform, false);
+        board.transform.localPosition = new Vector3(0f, 2.56f, 0.02f);
+        board.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+        board.transform.localScale = new Vector3(0.72f, 0.40f, 1f);
+        board.GetComponent<MeshRenderer>().sharedMaterial = signMat;
+        StripCollider(board);
+
+        // 门楣灯：只照门脸一小片，暗处能看见、离远看不见
+        GameObject lampObj = new GameObject("GateLamp");
+        lampObj.transform.SetParent(root.transform, false);
+        lampObj.transform.localPosition = new Vector3(0f, 2.35f, 0.35f);
+        Light lamp = lampObj.AddComponent<Light>();
+        lamp.type = LightType.Point;
+        lamp.color = new Color(0.35f, 0.95f, 0.55f);
+        lamp.range = 4.2f;
+        lamp.intensity = 0.6f;
+        lamp.shadows = LightShadows.None;
+
+        // 门缝往房间里漏出的一道冷光，贴地
+        Material spillMat = MakeAdditiveMaterial(GetRadialGlowTexture(), new Color(0.35f, 1f, 0.55f, 0.55f));
+        spillMat.renderQueue = 3100;
+        GameObject spill = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        spill.name = "DoorSpill";
+        spill.transform.SetParent(root.transform, false);
+        spill.transform.localPosition = new Vector3(0f, 0.035f, 0.55f);
+        spill.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        spill.transform.localScale = new Vector3(2.30f, 1.15f, 1f);
+        spill.GetComponent<MeshRenderer>().sharedMaterial = spillMat;
+        StripCollider(spill);
+
+        Debug.Log("[Maze] 安全出口门已就位：" + exitGateLabel);
+    }
+
+    Material MakeGateMaterial(Color baseColor, Color emission)
+    {
+        Shader sh = Shader.Find("Standard");
+        if (sh == null) sh = Shader.Find("Legacy Shaders/Diffuse");
+        Material m = new Material(sh);
+        m.name = "ExitGateMat";
+        m.color = baseColor;
+        m.EnableKeyword("_EMISSION");
+        m.SetColor("_EmissionColor", emission);
+        m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+        return m;
+    }
+
+    bool FindGateCell(ExitGateDef gate, bool[,] open, int[,] dist, out int gx, out int gy)
+    {
+        gx = -1;
+        gy = -1;
+        int cx = Mathf.Clamp(Mathf.FloorToInt(gate.ax / cell), 0, gridW - 1);
+        int cy = Mathf.Clamp(Mathf.FloorToInt(gate.az / cell), 0, gridH - 1);
+        for (int r = 0; r <= 8 && gx < 0; r++)
+        {
+            for (int dx = -r; dx <= r && gx < 0; dx++)
+            {
+                for (int dy = -r; dy <= r; dy++)
+                {
+                    if (Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy)) != r) continue;
+                    int x = cx + dx, y = cy + dy;
+                    if (x < 1 || y < 1 || x >= gridW - 1 || y >= gridH - 1) continue;
+                    if (!open[x, y] || dist[x, y] < 0) continue;
+                    if (dist[x, y] * cell < 40f) continue;
+                    if (!HasBlockedNeighbor(x, y, open)) continue;
+                    gx = x;
+                    gy = y;
+                    break;
+                }
+            }
+        }
+        return gx >= 0;
+    }
+
+    bool HasBlockedNeighbor(int x, int y, bool[,] open)
+    {
+        int[] dxs = { 0, 0, -1, 1 };
+        int[] dys = { -1, 1, 0, 0 };
+        for (int i = 0; i < 4; i++)
+        {
+            int nx = x + dxs[i], ny = y + dys[i];
+            if (nx < 0 || ny < 0 || nx >= gridW || ny >= gridH || !open[nx, ny]) return true;
+        }
+        return false;
+    }
+
+    void FindWallDirection(int x, int y, bool[,] open, out int wx, out int wy)
+    {
+        int[] dxs = { 0, 0, -1, 1 };
+        int[] dys = { -1, 1, 0, 0 };
+        int best = int.MaxValue;
+        wx = 0;
+        wy = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            int nx = x + dxs[i], ny = y + dys[i];
+            bool blocked = nx < 0 || ny < 0 || nx >= gridW || ny >= gridH || !open[nx, ny];
+            if (!blocked) continue;
+            int edge;
+            if (dxs[i] < 0) edge = x;
+            else if (dxs[i] > 0) edge = gridW - 1 - x;
+            else if (dys[i] < 0) edge = y;
+            else edge = gridH - 1 - y;
+            if (edge < best) { best = edge; wx = dxs[i]; wy = dys[i]; }
+        }
+    }
+
+    bool PickRandomExitCell(bool[,] open, int[,] dist, out int ex, out int ey)
+    {
         float minPath = Mathf.Max(0f, exitPathMin);
         float maxPath = Mathf.Max(minPath + cell, exitPathMax);
         float repeatDist = Mathf.Max(0f, exitRepeatMinDist);
@@ -465,19 +671,14 @@ void PickExit(Vector3 spawnWorld)
                     if (dist[x, y] > best) { best = dist[x, y]; bx = x; by = y; }
                 }
             }
-            if (bx < 0) return;
+            if (bx < 0) { ex = -1; ey = -1; return false; }
             pool.Add(bx * gridH + by);
         }
 
         int pick = pool[Random.Range(0, pool.Count)];
-        int ex = pick / gridH;
-        int ey = pick % gridH;
-        exitPos = new Vector3(ex * cell + cell * 0.5f, 0.06f, ey * cell + cell * 0.5f);
-        lastExitPos = exitPos;
-        exitDistField = BuildDistanceFrom(ex, ey);
-        if (exitMarker != null) exitMarker.position = exitPos;
-        BuildExitFx();
-        Debug.Log(string.Format("[Maze] 出口：路径 {0:F1} 米，格 ({1},{2})", dist[ex, ey] * cell, ex, ey));
+        ex = pick / gridH;
+        ey = pick % gridH;
+        return true;
     }
 
 Vector3 PickSpawnCell()
@@ -504,7 +705,15 @@ Vector3 PickSpawnCell()
     // ===== 出口光效：贴地一圈淡绿光晕，不挡视野、不立柱子 =====
     void BuildExitFx()
     {
-        if (exitMarker == null) return;
+        // 运行时兜底：出口标记对象可能没生成，直接按 exitPos 建效果，
+        // 不然这一行会把整段出口光效和标识一起挡掉。
+        if (exitMarker == null)
+        {
+            GameObject marker = new GameObject("ExitMarker");
+            marker.transform.SetParent(transform, false);
+            marker.transform.position = exitPos;
+            exitMarker = marker.transform;
+        }
 
         Transform fxParent = exitMarker.parent != null ? exitMarker.parent : exitMarker;
         Transform old = fxParent.Find("ExitFx");
@@ -527,14 +736,14 @@ Vector3 PickSpawnCell()
         fx.root = root.transform;
         fx.color = green;
         fx.phase = 0f;
-        fx.glow = MakeGroundGlow("ExitGlow", root.transform, 4.2f, green, 0.5f).transform;
-        fx.ring = MakeGuideRing(root.transform, new Vector3(0f, 0.2f, 0f), 1.55f, green, 0.09f, 64);
-        fx.ring2 = MakeArcRing(root.transform, new Vector3(0f, 0.21f, 0f), 1.02f, green, 0.06f, 48);
+        fx.glow = MakeGroundGlow("ExitGlow", root.transform, 2.0f, green, 0.30f).transform;
+        fx.ring = MakeGuideRing(root.transform, new Vector3(0f, 0.2f, 0f), 0.95f, green, 0.05f, 64);
+        fx.ring2 = MakeArcRing(root.transform, new Vector3(0f, 0.21f, 0f), 0.58f, green, 0.035f, 48);
         fx.pulse = MakePulseRing(root.transform, green, 0.5f).GetComponent<LineRenderer>();
         fx.orbs = new Transform[5];
-        for (int i = 0; i < fx.orbs.Length; i++) fx.orbs[i] = MakeOrb(root.transform, green, 0.16f, "ExitOrb" + i);
+        for (int i = 0; i < fx.orbs.Length; i++) fx.orbs[i] = MakeOrb(root.transform, green, 0.09f, "ExitOrb" + i);
         fx.motes = new Transform[4];
-        for (int i = 0; i < fx.motes.Length; i++) fx.motes[i] = MakeOrb(root.transform, green, 0.11f, "ExitMote" + i);
+        for (int i = 0; i < fx.motes.Length; i++) fx.motes[i] = MakeOrb(root.transform, green, 0.06f, "ExitMote" + i);
 
         GameObject lampGo = new GameObject("ExitLight");
         lampGo.transform.SetParent(root.transform, false);
@@ -543,12 +752,557 @@ Vector3 PickSpawnCell()
         lamp.type = LightType.Point;
         lamp.color = green;
         // 出口常刷在二层楼板下面：点光必须投影，否则会直接穿过 3.9m 净空的楼板照亮楼上。
-        lamp.range = 6.5f;
-        lamp.intensity = 0.9f;
+        lamp.range = 4.6f;
+        lamp.intensity = 0.5f;
         lamp.shadows = LightShadows.Hard;
         lamp.shadowBias = 0.05f;
 
         exitFx = fx;
+
+        // 安全出口标识：绿色灯箱 + 最后一段地面导向箭头
+        BuildExitGate();
+        BuildExitGuide(root.transform);
+    }
+
+
+    // ===== 安全出口标识：绿色灯箱 + 最后一段地面导向箭头 =====
+    static Texture2D exitSignTex;
+    static Texture2D exitArrowTex;
+
+    static void ExitTexSet(Color[] px, int w, int h, int x, int y, Color c)
+    {
+        if (x < 0 || y < 0 || x >= w || y >= h) return;
+        px[y * w + x] = c;
+    }
+
+    static void ExitTexRect(Color[] px, int w, int h, float x0, float y0, float x1, float y1, Color c)
+    {
+        int a = Mathf.Clamp(Mathf.RoundToInt(Mathf.Min(x0, x1) * w), 0, w - 1);
+        int b = Mathf.Clamp(Mathf.RoundToInt(Mathf.Max(x0, x1) * w), 0, w - 1);
+        int p = Mathf.Clamp(Mathf.RoundToInt(Mathf.Min(y0, y1) * h), 0, h - 1);
+        int q = Mathf.Clamp(Mathf.RoundToInt(Mathf.Max(y0, y1) * h), 0, h - 1);
+        for (int y = p; y <= q; y++)
+            for (int x = a; x <= b; x++)
+                ExitTexSet(px, w, h, x, y, c);
+    }
+
+    static void ExitTexFrame(Color[] px, int w, int h, float x0, float y0, float x1, float y1, float t, Color c)
+    {
+        ExitTexRect(px, w, h, x0, y0, x1, y0 + t, c);
+        ExitTexRect(px, w, h, x0, y1 - t, x1, y1, c);
+        ExitTexRect(px, w, h, x0, y0, x0 + t, y1, c);
+        ExitTexRect(px, w, h, x1 - t, y0, x1, y1, c);
+    }
+
+    static void ExitTexDisc(Color[] px, int w, int h, float cx, float cy, float r, Color c)
+    {
+        int x0 = Mathf.Clamp(Mathf.FloorToInt((cx - r) * w), 0, w - 1);
+        int x1 = Mathf.Clamp(Mathf.CeilToInt((cx + r) * w), 0, w - 1);
+        int y0 = Mathf.Clamp(Mathf.FloorToInt((cy - r) * h), 0, h - 1);
+        int y1 = Mathf.Clamp(Mathf.CeilToInt((cy + r) * h), 0, h - 1);
+        float pcx = cx * w, pcy = cy * h, rx = r * w, ry = r * h;
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+            {
+                float dx = (x + 0.5f - pcx) / rx;
+                float dy = (y + 0.5f - pcy) / ry;
+                if (dx * dx + dy * dy <= 1f) ExitTexSet(px, w, h, x, y, c);
+            }
+    }
+
+    static void ExitTexLine(Color[] px, int w, int h, float ax, float ay, float bx, float by, float thick, Color c)
+    {
+        int x0 = Mathf.Clamp(Mathf.FloorToInt((Mathf.Min(ax, bx) - thick) * w), 0, w - 1);
+        int x1 = Mathf.Clamp(Mathf.CeilToInt((Mathf.Max(ax, bx) + thick) * w), 0, w - 1);
+        int y0 = Mathf.Clamp(Mathf.FloorToInt((Mathf.Min(ay, by) - thick) * h), 0, h - 1);
+        int y1 = Mathf.Clamp(Mathf.CeilToInt((Mathf.Max(ay, by) + thick) * h), 0, h - 1);
+        float axp = ax * w, ayp = ay * h, bxp = bx * w, byp = by * h;
+        float th = thick * h;
+        float vx = bxp - axp, vy = byp - ayp;
+        float len2 = vx * vx + vy * vy;
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+            {
+                float px2 = x + 0.5f - axp, py2 = y + 0.5f - ayp;
+                float tt = len2 > 0.0001f ? Mathf.Clamp01((px2 * vx + py2 * vy) / len2) : 0f;
+                float qx = px2 - vx * tt, qy = py2 - vy * tt;
+                if (qx * qx + qy * qy <= th * th) ExitTexSet(px, w, h, x, y, c);
+            }
+    }
+
+    // 绿底 + 白色奔跑小人 + 右侧门框：一眼能认出是安全出口
+    static Texture2D GetExitSignTexture()
+    {
+        Texture2D bakedDoor = Resources.Load<Texture2D>("ExitBoard/BoardDoor");
+        if (bakedDoor != null) return bakedDoor;
+        if (exitSignTex != null) return exitSignTex;
+        const int w = 512, h = 256;
+        exitSignTex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+        exitSignTex.name = "ExitSignTex";
+        exitSignTex.wrapMode = TextureWrapMode.Clamp;
+        exitSignTex.filterMode = FilterMode.Bilinear;
+
+        Color bg = new Color(0.02f, 0.42f, 0.21f, 1f);
+        Color edge = new Color(0.12f, 1f, 0.58f, 1f);
+        Color inner = new Color(0.006f, 0.18f, 0.095f, 1f);
+        Color white = new Color(1f, 1f, 1f, 1f);
+
+        Color[] px = new Color[w * h];
+        for (int i = 0; i < px.Length; i++) px[i] = bg;
+
+        // 外圈亮绿描边 + 内侧压暗
+        ExitTexFrame(px, w, h, 0.012f, 0.024f, 0.988f, 0.976f, 0.028f, edge);
+        ExitTexFrame(px, w, h, 0.048f, 0.096f, 0.952f, 0.904f, 0.008f, inner);
+
+        // 小人：头 / 躯干 / 双臂 / 双腿，朝右侧门跑
+        ExitTexDisc(px, w, h, 0.405f, 0.710f, 0.055f, white);
+        ExitTexLine(px, w, h, 0.408f, 0.650f, 0.432f, 0.435f, 0.034f, white);
+        ExitTexLine(px, w, h, 0.420f, 0.590f, 0.520f, 0.505f, 0.030f, white);
+        ExitTexLine(px, w, h, 0.420f, 0.590f, 0.315f, 0.525f, 0.030f, white);
+        ExitTexLine(px, w, h, 0.432f, 0.435f, 0.548f, 0.180f, 0.034f, white);
+        ExitTexLine(px, w, h, 0.432f, 0.435f, 0.312f, 0.160f, 0.034f, white);
+
+        // 门框 + 把手
+        ExitTexFrame(px, w, h, 0.660f, 0.140f, 0.900f, 0.860f, 0.020f, white);
+        ExitTexRect(px, w, h, 0.666f, 0.146f, 0.894f, 0.854f, bg);
+        ExitTexDisc(px, w, h, 0.858f, 0.500f, 0.011f, white);
+
+        exitSignTex.SetPixels(px);
+        exitSignTex.Apply();
+        return exitSignTex;
+    }
+
+    // 朝上的实心箭头，贴在最后一段路上
+    static Texture2D GetExitArrowTexture()
+    {
+        if (exitArrowTex != null) return exitArrowTex;
+        const int n = 128;
+        exitArrowTex = new Texture2D(n, n, TextureFormat.RGBA32, false);
+        exitArrowTex.name = "ExitArrowTex";
+        exitArrowTex.wrapMode = TextureWrapMode.Clamp;
+        exitArrowTex.filterMode = FilterMode.Bilinear;
+        Color[] px = new Color[n * n];
+        for (int i = 0; i < px.Length; i++) px[i] = new Color(1f, 1f, 1f, 0f);
+        for (int y = 0; y < n; y++)
+        {
+            float v = (y + 0.5f) / n;
+            float half;
+            if (v >= 0.94f) continue;
+            else if (v >= 0.44f) half = 0.30f * (0.94f - v) / 0.50f;
+            else if (v >= 0.06f) half = 0.105f;
+            else continue;
+            int x0 = Mathf.Clamp(Mathf.RoundToInt((0.5f - half) * n), 0, n - 1);
+            int x1 = Mathf.Clamp(Mathf.RoundToInt((0.5f + half) * n), 0, n - 1);
+            for (int x = x0; x <= x1; x++) px[y * n + x] = new Color(1f, 1f, 1f, 1f);
+        }
+        exitArrowTex.SetPixels(px);
+        exitArrowTex.Apply();
+        return exitArrowTex;
+    }
+
+    // 墙面疏散牌：绿底 + 白色奔跑小人 + 方向箭头（0 右 / 1 左 / 2 直行）
+    static Texture2D[] exitBoardTexs;
+
+    static Texture2D GetExitBoardTexture(int dir)
+    {
+        string resName = dir == 1 ? "ExitBoard/BoardLeft" : (dir == 2 ? "ExitBoard/BoardDown" : "ExitBoard/BoardRight");
+        Texture2D baked = Resources.Load<Texture2D>(resName);
+        if (baked != null) return baked;
+        if (exitBoardTexs == null) exitBoardTexs = new Texture2D[3];
+        if (exitBoardTexs[dir] != null) return exitBoardTexs[dir];
+        const int w = 512, h = 256;
+        Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+        tex.name = "ExitBoardTex" + dir;
+        tex.wrapMode = TextureWrapMode.Clamp;
+        tex.filterMode = FilterMode.Bilinear;
+
+        Color bg = new Color(0.015f, 0.30f, 0.145f, 1f);
+        Color edge = new Color(0.55f, 1f, 0.66f, 1f);
+        Color white = new Color(0.95f, 1f, 0.96f, 1f);
+
+        Color[] px = new Color[w * h];
+        for (int i = 0; i < px.Length; i++) px[i] = bg;
+        ExitTexFrame(px, w, h, 0.010f, 0.018f, 0.990f, 0.982f, 0.024f, edge);
+        ExitTexFrame(px, w, h, 0.040f, 0.070f, 0.960f, 0.930f, 0.006f, new Color(0.006f, 0.13f, 0.07f, 1f));
+
+        ExitTexDisc(px, w, h, 0.190f, 0.735f, 0.048f, white);
+        ExitTexLine(px, w, h, 0.192f, 0.678f, 0.208f, 0.455f, 0.032f, white);
+        ExitTexLine(px, w, h, 0.200f, 0.620f, 0.272f, 0.560f, 0.028f, white);
+        ExitTexLine(px, w, h, 0.200f, 0.606f, 0.132f, 0.552f, 0.028f, white);
+        ExitTexLine(px, w, h, 0.208f, 0.455f, 0.282f, 0.198f, 0.032f, white);
+        ExitTexLine(px, w, h, 0.208f, 0.455f, 0.128f, 0.188f, 0.032f, white);
+
+        if (dir == 2)
+        {
+            ExitTexLine(px, w, h, 0.690f, 0.520f, 0.690f, 0.235f, 0.052f, white);
+            ExitTexLine(px, w, h, 0.690f, 0.235f, 0.598f, 0.345f, 0.052f, white);
+            ExitTexLine(px, w, h, 0.690f, 0.235f, 0.782f, 0.345f, 0.052f, white);
+        }
+        else
+        {
+            ExitTexLine(px, w, h, 0.560f, 0.500f, 0.860f, 0.500f, 0.052f, white);
+            if (dir == 0)
+            {
+                ExitTexLine(px, w, h, 0.860f, 0.500f, 0.748f, 0.392f, 0.052f, white);
+                ExitTexLine(px, w, h, 0.860f, 0.500f, 0.748f, 0.608f, 0.052f, white);
+            }
+            else
+            {
+                ExitTexLine(px, w, h, 0.560f, 0.500f, 0.442f, 0.392f, 0.052f, white);
+                ExitTexLine(px, w, h, 0.560f, 0.500f, 0.442f, 0.608f, 0.052f, white);
+            }
+        }
+
+        tex.SetPixels(px);
+        tex.Apply(false, false);
+        exitBoardTexs[dir] = tex;
+        return tex;
+    }
+
+    Material MakeExitBoardMaterial(Texture2D tex)
+    {
+        // 灯箱牌：走不受光照的 Unlit，暗走廊里也保持可读；绿底本身自带存在感。
+        Shader sh = Shader.Find("Unlit/Texture");
+        if (sh == null) sh = Shader.Find("Legacy Shaders/Unlit/Texture");
+        if (sh == null) sh = Shader.Find("Standard");
+        Material m = new Material(sh);
+        m.name = "ExitBoardMat";
+        m.mainTexture = tex;
+        m.color = new Color(0.82f, 1f, 0.86f, 1f);
+        return m;
+    }
+
+    GameObject MakeGateBox(Transform parent, string name, Vector3 localPos, Vector3 size, Material mat)
+    {
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        go.name = name;
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = localPos;
+        go.transform.localScale = size;
+        Renderer r = go.GetComponent<Renderer>();
+        r.sharedMaterial = mat;
+        return go;
+    }
+
+
+    void BuildExitSign(Transform parent)
+    {
+        int ex = Mathf.Clamp(Mathf.RoundToInt((exitPos.x - cell * 0.5f) / cell), 1, gridW - 2);
+        int ey = Mathf.Clamp(Mathf.RoundToInt((exitPos.z - cell * 0.5f) / cell), 1, gridH - 2);
+
+        // 来路 = 出口格四邻里离出口最远的开放格；牌面朝这个方向
+        Vector3 come = Vector3.forward;
+        int bestD = -1;
+        int[] dxs = { 1, -1, 0, 0 };
+        int[] dys = { 0, 0, 1, -1 };
+        if (exitDistField != null)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                int nx = ex + dxs[i], ny = ey + dys[i];
+                if (nx < 1 || ny < 1 || nx >= gridW - 1 || ny >= gridH - 1) continue;
+                int d = exitDistField[nx, ny];
+                if (d > bestD)
+                {
+                    bestD = d;
+                    come = new Vector3(dxs[i], 0f, dys[i]);
+                }
+            }
+        }
+        come = come.sqrMagnitude > 0.01f ? come.normalized : Vector3.forward;
+
+        Vector3 signPos = exitPos + come * 0.52f;
+        signPos.y = 2.32f; // 地面 0 起算，牌心约 2.3m
+
+        GameObject mount = new GameObject("ExitSign");
+        mount.transform.SetParent(parent, true);
+        mount.transform.position = signPos;
+        mount.transform.rotation = Quaternion.LookRotation(-come, Vector3.up);
+
+        // 背板（让侧面 / 背面看也是一块实体牌子）
+        GameObject plate = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        plate.name = "SignPlate";
+        plate.transform.SetParent(mount.transform, false);
+        plate.transform.localPosition = new Vector3(0f, 0f, 0.022f);
+        plate.transform.localScale = new Vector3(1.50f, 0.72f, 0.05f);
+        StripCollider(plate);
+        Renderer pr = plate.GetComponent<Renderer>();
+        pr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        pr.receiveShadows = false;
+        pr.sharedMaterial = MakeGlowMaterial(new Color(0.012f, 0.075f, 0.045f), new Color(0.01f, 0.10f, 0.05f));
+
+        // 正反两面贴图
+        Shader faceShader = Shader.Find("Unlit/Texture");
+        if (faceShader == null) faceShader = Shader.Find("Sprites/Default");
+        Material faceMat = new Material(faceShader);
+        faceMat.mainTexture = GetExitSignTexture();
+        if (faceMat.HasProperty("_Color")) faceMat.color = Color.white;
+
+        GameObject front = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        front.name = "SignFace";
+        front.transform.SetParent(mount.transform, false);
+        front.transform.localPosition = new Vector3(0f, 0f, -0.028f);
+        front.transform.localScale = new Vector3(1.42f, 0.64f, 1f);
+        StripCollider(front);
+        Renderer fr = front.GetComponent<Renderer>();
+        fr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        fr.receiveShadows = false;
+        fr.sharedMaterial = faceMat;
+
+        GameObject back = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        back.name = "SignFaceBack";
+        back.transform.SetParent(mount.transform, false);
+        back.transform.localPosition = new Vector3(0f, 0f, 0.072f);
+        back.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+        back.transform.localScale = new Vector3(1.42f, 0.64f, 1f);
+        StripCollider(back);
+        Renderer br = back.GetComponent<Renderer>();
+        br.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        br.receiveShadows = false;
+        br.sharedMaterial = faceMat;
+
+        // 远看也认得出的绿色光晕
+        GameObject halo = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        halo.name = "SignHalo";
+        halo.transform.SetParent(mount.transform, false);
+        halo.transform.localPosition = new Vector3(0f, 0f, -0.05f);
+        halo.transform.localScale = new Vector3(1.75f, 1.15f, 1f);
+        StripCollider(halo);
+        Renderer hr = halo.GetComponent<Renderer>();
+        hr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        hr.receiveShadows = false;
+        hr.sharedMaterial = MakeAdditiveMaterial(GetRadialGlowTexture(), new Color(0.20f, 1f, 0.50f, 0.16f));
+
+        // 牌下方的绿色补光，照出出口那一小块
+        GameObject lampGo = new GameObject("SignLight");
+        lampGo.transform.SetParent(mount.transform, false);
+        lampGo.transform.localPosition = new Vector3(0f, -0.15f, -0.32f);
+        Light lamp = lampGo.AddComponent<Light>();
+        lamp.type = LightType.Point;
+        lamp.color = new Color(0.35f, 1f, 0.55f);
+        lamp.range = 3.0f;
+        lamp.intensity = 0.35f;
+        lamp.shadows = LightShadows.None;
+    }
+
+    void BuildExitGuide(Transform parent)
+    {
+        if (exitDistField == null) return;
+        bool[,] open = MazeChaser.OpenGrid;
+        if (open == null) return;
+
+        // 地面箭头只留出口最后 8 米（4 格），远处全靠墙上疏散牌
+        Material nearMat = MakeAdditiveMaterial(GetExitArrowTexture(), new Color(0.30f, 1f, 0.50f, 0.46f));
+        GameObject guideRoot = new GameObject("ExitGuideArrows");
+        guideRoot.transform.SetParent(parent, true);
+        guideRoot.transform.position = Vector3.zero;
+        guideRoot.transform.rotation = Quaternion.identity;
+
+        int[] dxs = { 1, -1, 0, 0 };
+        int[] dys = { 0, 0, 1, -1 };
+        int count = 0;
+        for (int x = 1; x < gridW - 1; x++)
+        {
+            for (int y = 1; y < gridH - 1; y++)
+            {
+                int d = exitDistField[x, y];
+                if (d < 1 || d > 4) continue;
+                if ((d & 1) != 0) continue;
+                if (!open[x, y]) continue;
+
+                int bx = -1, by = -1, best = d;
+                for (int i = 0; i < 4; i++)
+                {
+                    int nx = x + dxs[i], ny = y + dys[i];
+                    if (nx < 1 || ny < 1 || nx >= gridW - 1 || ny >= gridH - 1) continue;
+                    int nd = exitDistField[nx, ny];
+                    if (nd >= 0 && nd < best) { best = nd; bx = nx; by = ny; }
+                }
+                if (bx < 0) continue;
+
+                Vector3 dir = new Vector3(bx - x, 0f, by - y);
+                Vector3 p = CellCenter(x, y);
+                p.y = 0.035f;
+
+                GameObject a = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                a.name = "GuideArrow";
+                a.transform.SetParent(guideRoot.transform, true);
+                a.transform.position = p;
+                a.transform.rotation = Quaternion.LookRotation(dir, Vector3.up) * Quaternion.Euler(90f, 0f, 0f);
+                a.transform.localScale = new Vector3(0.58f, 0.58f, 1f);
+                StripCollider(a);
+                Renderer r = a.GetComponent<Renderer>();
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = false;
+                r.sharedMaterial = nearMat;
+                count++;
+            }
+        }
+        guideRoot.SetActive(count > 0);
+
+        BuildExitWallBoards(parent);
+    }
+
+    // ===== 墙面疏散引导牌：九片区 + 四条走廊每段至少一块 =====
+    void BuildExitWallBoards(Transform parent)
+    {
+        if (exitDistField == null) return;
+        bool[,] open = MazeChaser.OpenGrid;
+        if (open == null) return;
+
+        Material matR = MakeExitBoardMaterial(GetExitBoardTexture(0));
+        Material matL = MakeExitBoardMaterial(GetExitBoardTexture(1));
+        Material matD = MakeExitBoardMaterial(GetExitBoardTexture(2));
+        Material backMat = MakeGlowMaterial(new Color(0.045f, 0.10f, 0.06f), new Color(0.012f, 0.040f, 0.022f));
+
+        GameObject root = new GameObject("ExitWallBoards");
+        root.transform.SetParent(parent, true);
+        root.transform.position = Vector3.zero;
+        root.transform.rotation = Quaternion.identity;
+
+        List<RectInt> zones = new List<RectInt>();
+        zones.Add(new RectInt(1, 1, 11, 11));
+        zones.Add(new RectInt(15, 1, 11, 11));
+        zones.Add(new RectInt(29, 1, 11, 11));
+        zones.Add(new RectInt(1, 15, 11, 11));
+        zones.Add(new RectInt(15, 15, 11, 11));
+        zones.Add(new RectInt(29, 15, 11, 11));
+        zones.Add(new RectInt(1, 29, 11, 11));
+        zones.Add(new RectInt(15, 29, 11, 11));
+        zones.Add(new RectInt(29, 29, 11, 11));
+        zones.Add(new RectInt(12, 1, 3, 11));
+        zones.Add(new RectInt(12, 15, 3, 11));
+        zones.Add(new RectInt(12, 29, 3, 11));
+        zones.Add(new RectInt(26, 1, 3, 11));
+        zones.Add(new RectInt(26, 15, 3, 11));
+        zones.Add(new RectInt(26, 29, 3, 11));
+        zones.Add(new RectInt(1, 12, 11, 3));
+        zones.Add(new RectInt(15, 12, 11, 3));
+        zones.Add(new RectInt(29, 12, 11, 3));
+        zones.Add(new RectInt(1, 26, 11, 3));
+        zones.Add(new RectInt(15, 26, 11, 3));
+        zones.Add(new RectInt(29, 26, 11, 3));
+
+        List<Vector3> placed = new List<Vector3>();
+        int count = 0;
+        for (int z = 0; z < zones.Count; z++)
+        {
+            RectInt zone = zones[z];
+            List<int> cells = new List<int>();
+            int xMin = Mathf.Max(1, zone.xMin);
+            int xMax = Mathf.Min(gridW - 2, zone.xMax);
+            int yMin = Mathf.Max(1, zone.yMin);
+            int yMax = Mathf.Min(gridH - 2, zone.yMax);
+            for (int x = xMin; x <= xMax; x++)
+            {
+                for (int y = yMin; y <= yMax; y++)
+                {
+                    int d = exitDistField[x, y];
+                    if (d < 2 || !open[x, y]) continue;
+                    if (Vector3.Distance(CellCenter(x, y), exitPos) < 4.5f) continue;
+                    if (!HasBlockedNeighbor(x, y, open)) continue;
+                    cells.Add(x * gridH + y);
+                }
+            }
+            if (cells.Count == 0) continue;
+            cells.Sort((a, b) =>
+            {
+                int da = exitDistField[a / gridH, a % gridH];
+                int db = exitDistField[b / gridH, b % gridH];
+                return da.CompareTo(db);
+            });
+
+            int lastBucket = -999;
+            int placedInZone = 0;
+            for (int i = 0; i < cells.Count && placedInZone < 1; i++)
+            {
+                int id = cells[i];
+                int x = id / gridH;
+                int y = id % gridH;
+                int d = exitDistField[x, y];
+                int bucket = d / 6;
+                if (bucket == lastBucket) continue;
+                Vector3 c = CellCenter(x, y);
+                bool tooNear = false;
+                for (int k = 0; k < placed.Count; k++)
+                {
+                    if (Vector3.Distance(c, placed[k]) < 4.2f) { tooNear = true; break; }
+                }
+                if (tooNear) continue;
+                if (BuildOneWallBoard(root.transform, x, y, matR, matL, matD, backMat))
+                {
+                    placed.Add(c);
+                    lastBucket = bucket;
+                    placedInZone++;
+                    count++;
+                }
+            }
+        }
+        Debug.Log("[Maze] 墙面疏散牌 " + count + " 块");
+    }
+
+    bool BuildOneWallBoard(Transform parent, int x, int y, Material matR, Material matL, Material matD, Material backMat)
+    {
+        bool[,] open = MazeChaser.OpenGrid;
+        if (open == null || exitDistField == null) return false;
+        int[] dxs = { 1, -1, 0, 0 };
+        int[] dys = { 0, 0, 1, -1 };
+        int bx = -1, by = -1, best = exitDistField[x, y];
+        for (int i = 0; i < 4; i++)
+        {
+            int nx = x + dxs[i], ny = y + dys[i];
+            if (nx < 1 || ny < 1 || nx >= gridW - 1 || ny >= gridH - 1) continue;
+            int nd = exitDistField[nx, ny];
+            if (nd >= 0 && nd < best) { best = nd; bx = nx; by = ny; }
+        }
+        if (bx < 0) return false;
+        Vector3 nextDir = new Vector3(bx - x, 0f, by - y);
+
+        int wx = 0, wy = 0;
+        float bestScore = -999f;
+        for (int i = 0; i < 4; i++)
+        {
+            int nx = x + dxs[i], ny = y + dys[i];
+            bool blocked = nx < 0 || ny < 0 || nx >= gridW || ny >= gridH || !open[nx, ny];
+            if (!blocked) continue;
+            // along 越小，这面墙越像侧墙（墙的走向与前进方向平行），牌面才能表达左右。
+            float along = Mathf.Abs(dxs[i] * nextDir.x + dys[i] * nextDir.z);
+            float score = (1f - along) * 10f;
+            if (score > bestScore) { bestScore = score; wx = dxs[i]; wy = dys[i]; }
+        }
+        if (wx == 0 && wy == 0) return false;
+
+        Vector3 wallDir = new Vector3(wx, 0f, wy);
+        Vector3 normal = -wallDir;
+        Vector3 right = Vector3.Cross(normal, Vector3.up);
+        float dot = Vector3.Dot(nextDir, right);
+        // 前进方向几乎正对/背对墙面时，牌面画不出有意义的方向，换一格再试。
+        if (Mathf.Abs(dot) < 0.45f) return false;
+
+        Vector3 p = CellCenter(x, y) + wallDir * (cell * 0.5f - 0.035f);
+        p.y = 0.58f;
+
+        GameObject mount = new GameObject("WallBoard");
+        mount.transform.SetParent(parent, true);
+        mount.transform.position = p;
+        mount.transform.rotation = Quaternion.LookRotation(normal, Vector3.up);
+
+        MakeGateBox(mount.transform, "BoardBack", new Vector3(0f, 0f, -0.012f), new Vector3(0.96f, 0.51f, 0.03f), backMat);
+
+        GameObject face = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        face.name = "BoardFace";
+        face.transform.SetParent(mount.transform, false);
+        face.transform.localPosition = new Vector3(0f, 0f, 0.008f);
+        face.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+        face.transform.localScale = new Vector3(0.90f, 0.45f, 1f);
+        StripCollider(face);
+        Renderer fr = face.GetComponent<Renderer>();
+        fr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        fr.receiveShadows = false;
+
+        // 面朝房间时的玩家右手 = -mount.right，箭头左右按它判（dot 已在挂载前算过）
+        fr.sharedMaterial = dot > 0f ? matR : matL;
+        return true;
     }
 
     void AnimateExitFx()
@@ -2283,7 +3037,7 @@ Vector3 PickSpawnCell()
             MazeChaser.RebuildFieldIfNeeded(fieldGoal);
             ChaseCheck(pp);
 
-            if (IsPlaying && exitMarker != null && Vector3.Distance(pp, exitPos) < 1.4f)
+            if (IsPlaying && exitMarker != null && Vector3.Distance(pp, exitDoorPos) < 1.9f)
             {
                 IsPlaying = false;
                 HasWon = true;
