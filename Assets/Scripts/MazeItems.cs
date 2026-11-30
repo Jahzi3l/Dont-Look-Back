@@ -3,9 +3,9 @@ using UnityEngine;
 /// <summary>第 7 步：三种消耗道具。摆在 F1/F2/B1 的房间里，走近自动拾取，按 1/2/3 使用。</summary>
 public enum MazeItemKind
 {
-    Adrenaline = 0,   // 肾上腺素：8 秒速度 ×1.35
-    Flash = 1,        // 强光爆闪：8 米内追猎者定身 2.5 秒
-    Sedative = 2      // 镇静药片：12 秒护盾，挡下一次攻击
+    Flash = 0,        // 强光爆闪：8 米内追猎者定身 2.5 秒
+    Wedge = 1,        // 门楔：把当前门卡住 8 秒，追猎者撞不开
+    Decoy = 2         // 诱饵：在身前 5 米制造响声，引追猎者过去
 }
 
 /// <summary>场景里的一个可拾取道具。不带 Collider，拾取由 MazeGameManager 按距离判定。</summary>
@@ -42,18 +42,18 @@ public class MazeItemPickup : MonoBehaviour
     {
         switch (Kind)
         {
-            case MazeItemKind.Adrenaline:
-                Part(PrimitiveType.Cylinder, new Vector3(0f, 0f, 0f), new Vector3(0.09f, 0.22f, 0.09f), MatRed());
-                Part(PrimitiveType.Cylinder, new Vector3(0f, 0.25f, 0f), new Vector3(0.05f, 0.05f, 0.05f), MatWhite());
-                Part(PrimitiveType.Cylinder, new Vector3(0f, 0.32f, 0f), new Vector3(0.012f, 0.10f, 0.012f), MatDark());
-                break;
             case MazeItemKind.Flash:
                 Part(PrimitiveType.Sphere, new Vector3(0f, 0.06f, 0f), new Vector3(0.16f, 0.16f, 0.16f), MatYellow());
                 Part(PrimitiveType.Cylinder, new Vector3(0f, -0.10f, 0f), new Vector3(0.07f, 0.09f, 0.07f), MatDark());
                 break;
+            case MazeItemKind.Wedge:
+                Part(PrimitiveType.Cube, new Vector3(0f, -0.02f, 0f), new Vector3(0.20f, 0.06f, 0.12f), MatRed());
+                Part(PrimitiveType.Cube, new Vector3(0f, 0.04f, 0.01f), new Vector3(0.14f, 0.05f, 0.08f), MatWhite());
+                break;
             default:
-                Part(PrimitiveType.Cylinder, new Vector3(0f, 0f, 0f), new Vector3(0.11f, 0.16f, 0.11f), MatWhite());
-                Part(PrimitiveType.Cylinder, new Vector3(0f, 0.18f, 0f), new Vector3(0.115f, 0.03f, 0.115f), MatBlue());
+                Part(PrimitiveType.Cylinder, new Vector3(0f, 0f, 0f), new Vector3(0.10f, 0.12f, 0.10f), MatBlue());
+                Part(PrimitiveType.Cylinder, new Vector3(0f, 0.14f, 0f), new Vector3(0.11f, 0.02f, 0.11f), MatYellow());
+                Part(PrimitiveType.Cylinder, new Vector3(0f, 0.20f, 0f), new Vector3(0.012f, 0.08f, 0.012f), MatDark());
                 break;
         }
     }

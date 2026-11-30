@@ -884,7 +884,8 @@ public class MazeChaser : MonoBehaviour
     {
         if (IsStunned || IsSnared) return;
         if (memorySeconds <= 0f) return;
-        lastKnown = new Vector3(pos.x, pos.y > UpperThreshold ? UpperY : GroundY, pos.z);
+        int layer = LayerOf(pos.y);
+        lastKnown = new Vector3(pos.x, FloorY(layer), pos.z);
         fieldTarget = lastKnown;
         memoryTimer = Mathf.Max(memoryTimer, memorySeconds);
         lostTimer = 0f;

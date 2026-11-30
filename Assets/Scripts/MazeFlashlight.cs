@@ -55,7 +55,7 @@ public class MazeFlashlight : MonoBehaviour
 
     void Update()
     {
-        if (Input.GetKeyDown(KeyCode.F)) Toggle();
+        if (Input.GetKeyDown(KeyCode.V)) Toggle();
 
         if (IsOn && Charge > 0f)
         {
@@ -135,6 +135,6 @@ public class MazeFlashlight : MonoBehaviour
 
         GUI.color = Color.white;
         GUI.Label(new Rect(bar.x, bar.y - 22f * s, 240f * s, 20f * s),
-            "手电 " + Mathf.RoundToInt(ratio * 100f) + "%" + (IsOn ? " · 开" : " · 关") + "   [F]");
+            "手电 " + Mathf.RoundToInt(ratio * 100f) + "%" + (IsOn ? " · 开" : " · 关") + "   [V]");
     }
 }

@@ -216,7 +216,6 @@ public float spawnMaxFrac = 0.85f;
     readonly List<MazeItemPickup> items = new List<MazeItemPickup>();
     Transform itemRoot;
     int[] itemCounts = new int[3];
-    float boostTimer;
     MazeTrap trapNear;
     float trapHoldTimer;
     float trapTriggerFlash;
@@ -227,6 +226,7 @@ public float spawnMaxFrac = 0.85f;
     float doorKeyTimer;
     const float doorInteractRadius = 2.8f;
     const float doorTapSeconds = 0.28f;
+    const float wedgeSeconds = 8f;
 
     private GUIStyle skillStyle;
     float abilityCharge01;
@@ -280,8 +280,6 @@ void StartNewGame()
         shieldTimer = 0f;
         shieldFlash = 0f;
         itemCounts = new int[3];
-        boostTimer = 0f;
-        if (player != null) player.boostMul = 1f;
         skillFlash = 0f;
         skillToast = 0f;
         skillToastText = "";
@@ -1110,75 +1108,99 @@ Vector3 PickSpawnCell()
             Destroy(it.gameObject);
         }
 
-        if (boostTimer > 0f)
-        {
-            boostTimer -= dt;
-            if (boostTimer <= 0f) player.boostMul = 1f;
-        }
-
-        if (Input.GetKeyDown(KeyCode.Alpha1)) UseItem(MazeItemKind.Adrenaline);
-        if (Input.GetKeyDown(KeyCode.Alpha2)) UseItem(MazeItemKind.Flash);
-        if (Input.GetKeyDown(KeyCode.Alpha3)) UseItem(MazeItemKind.Sedative);
+        if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1)) UseItem(MazeItemKind.Flash);
+        if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)) UseItem(MazeItemKind.Wedge);
+        if (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3)) UseItem(MazeItemKind.Decoy);
     }
 
     public static string MazeItemName(MazeItemKind k)
     {
-        if (k == MazeItemKind.Adrenaline) return "肾上腺素";
         if (k == MazeItemKind.Flash) return "强光爆闪";
-        return "镇静药片";
+        if (k == MazeItemKind.Wedge) return "门楔";
+        return "诱饵";
     }
 
     void UseItem(MazeItemKind kind)
     {
-        itemsUsed++;
-
+        if (!IsPlaying || player == null) return;
         if (itemCounts[(int)kind] <= 0)
         {
             ShowSkillToast("没有" + MazeItemName(kind), 1f);
             return;
         }
-        itemCounts[(int)kind]--;
-        if (kind == MazeItemKind.Adrenaline)
+
+        if (kind == MazeItemKind.Wedge)
         {
-            player.boostMul = 1.35f;
-            boostTimer = 8f;
-            ShowSkillToast("肾上腺素 · 8 秒加速", 1.4f);
+            if (doorNear == null) { ShowSkillToast("要站在门边才能用门楔", 1.2f); return; }
+            if (doorNear.IsJammed) { ShowSkillToast("这扇门已经被卡住了", 1.2f); return; }
         }
-        else if (kind == MazeItemKind.Flash)
+
+        itemCounts[(int)kind]--;
+        itemsUsed++;
+
+        if (kind == MazeItemKind.Flash)
         {
             int n = 0;
             for (int i = 0; i < chasers.Count; i++)
             {
                 MazeChaser c = chasers[i];
                 if (c == null) continue;
+                if (Mathf.Abs(c.transform.position.y - player.transform.position.y) > 2.2f) continue;
                 if (Vector3.Distance(c.transform.position, player.transform.position) > 8f) continue;
                 c.Snare(2.5f);
                 n++;
             }
+            skillFlash = 0.35f;
             ShowSkillToast("强光爆闪 · 定住 " + n + " 只追猎者", 1.4f);
+        }
+        else if (kind == MazeItemKind.Wedge)
+        {
+            doorNear.Jam(wedgeSeconds);
+            ShowSkillToast("门楔 · 门被卡住 " + wedgeSeconds.ToString("0") + " 秒", 1.4f);
         }
         else
         {
-            shieldArmed = true;
-            shieldTimer = skillShieldSeconds;
-            ShowSkillToast("镇静药片 · 护盾 " + skillShieldSeconds.ToString("0") + " 秒", 1.4f);
+            Vector3 fwd = player.transform.forward;
+            fwd.y = 0f;
+            if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
+            fwd.Normalize();
+            Vector3 noisePos = player.transform.position + fwd * 5f;
+            noisePos.y = player.transform.position.y;
+            int n = 0;
+            for (int i = 0; i < chasers.Count; i++)
+            {
+                MazeChaser c = chasers[i];
+                if (c == null) continue;
+                if (Mathf.Abs(c.transform.position.y - noisePos.y) > 2.2f) continue;
+                c.HearNoise(noisePos, 6f);
+                n++;
+            }
+            MazeDecoy.Spawn(noisePos + Vector3.up * 0.9f);
+            skillFlash = 0.25f;
+            ShowSkillToast("诱饵 · 响声引向 5 米外" + (n > 0 ? "（" + n + " 只听见）" : ""), 1.4f);
         }
     }
 
-    void DrawItemBar()
+    void DrawItemBar(float s)
     {
         if (!IsPlaying) return;
-        float s = Mathf.Clamp(Screen.height / 900f, 0.75f, 1.3f);
-        float w = 210f * s, h = 32f * s, gap = 8f * s;
-        float x = (Screen.width - (w * 3f + gap * 2f)) * 0.5f;
+        float w = 140f * s, h = 28f * s, gap = 6f * s;
+        float total = w * 3f + gap * 2f;
+        float x = Screen.width - total - 20f * s;
         float y = Screen.height - h - 16f * s;
         for (int i = 0; i < 3; i++)
         {
             Rect r = new Rect(x + i * (w + gap), y, w, h);
-            GUI.color = itemCounts[i] > 0 ? Color.white : new Color(1f, 1f, 1f, 0.4f);
-            GUI.Box(r, "[" + (i + 1) + "] " + MazeItemName((MazeItemKind)i) + "  x" + itemCounts[i]);
+            bool has = itemCounts[i] > 0;
+            Color fill = has ? new Color(0.04f, 0.06f, 0.10f, 0.46f)
+                             : new Color(0.04f, 0.06f, 0.10f, 0.24f);
+            Color border = has ? new Color(1f, 0.83f, 0.37f, 0.45f)
+                               : new Color(1f, 1f, 1f, 0.18f);
+            HudBox(r, 8f * s, fill, border, Mathf.Max(1f, s), false);
+            HudText(new Rect(r.x + 9f * s, r.y, r.width - 12f * s, r.height),
+                "[" + (i + 1) + "] " + MazeItemName((MazeItemKind)i) + " x" + itemCounts[i],
+                hudSkillCardStyle, has ? HudCream : new Color(1f, 1f, 1f, 0.42f));
         }
-        GUI.color = Color.white;
     }
 
     void BuildTraps()
@@ -1390,11 +1412,10 @@ Vector3 PickSpawnCell()
             }
         }
 
-        // 长按 E 上膛；远离门时 F 也能用。门口优先把 F 留给门。
+        // 长按 F 上膛；E 已经是护盾技能，不再兼作陷阱键。门口优先把 F 留给门。
         bool canArm = trapNear != null && trapNear.State == MazeTrap.TrapState.Inactive;
-        bool holdE = Input.GetKey(KeyCode.E);
         bool holdF = Input.GetKey(KeyCode.F) && !doorFocus;
-        bool holdTrap = holdE || holdF;
+        bool holdTrap = holdF;
         if (canArm)
         {
             if (holdTrap)
@@ -1417,7 +1438,7 @@ Vector3 PickSpawnCell()
                 trapHoldTimer = Mathf.Max(0f, trapHoldTimer - Time.unscaledDeltaTime * 4f);
             }
 
-            if (Input.GetKeyDown(KeyCode.F) || Input.GetKeyDown(KeyCode.E))
+            if (Input.GetKeyDown(KeyCode.F))
                 Debug.Log("[Trap] key down near=" + trapNear.name + " dist=" + Mathf.Sqrt(best).ToString("0.00"));
         }
         else
@@ -2178,7 +2199,7 @@ Vector3 PickSpawnCell()
         UpdatePlayerTint();
         AnimateExitFx();
 
-        if (Input.GetKeyDown(KeyCode.R))
+        if (Input.GetKeyDown(KeyCode.Backspace))
         {
             StartNewGame();
             return;
@@ -2191,9 +2212,9 @@ Vector3 PickSpawnCell()
             return;
         }
 
-        if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1)) TryUseSkill(1);
-        if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)) TryUseSkill(2);
-        if (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3)) TryUseSkill(3);
+        if (Input.GetKeyDown(KeyCode.Q)) TryUseSkill(1);
+        if (Input.GetKeyDown(KeyCode.E)) TryUseSkill(2);
+        if (Input.GetKeyDown(KeyCode.R)) TryUseSkill(3);
 
         UpdateDoors();
         UpdateTraps();
@@ -2672,7 +2693,7 @@ Vector3 PickSpawnCell()
         HudText(new Rect(panel.x, panel.y + 148f * s, panel.width, 32f * s),
             "道具 " + itemsUsed + " 次　·　机关 " + hazardsUsed + " 次　·　剩余生命 " + Hearts, mid, new Color(0.78f, 0.84f, 0.88f));
         HudText(new Rect(panel.x, panel.y + 212f * s, panel.width, 40f * s),
-            "按 R " + (HasWon ? "再来一局" : "重新开始"), hint, new Color(1f, 0.86f, 0.55f));
+            "按 Backspace " + (HasWon ? "再来一局" : "重新开始"), hint, new Color(1f, 0.86f, 0.55f));
     }
 
     void DrawHudV41()
@@ -2776,11 +2797,11 @@ Vector3 PickSpawnCell()
         bool full = AbilityFull;
         Color energyColor = full ? HudGold : HudBlue;
         Color energyLabelColor = full ? HudGold : new Color(0.92f, 0.95f, 0.98f, 0.85f);
-        HudTextEx(new Rect(bx, energyRowY, 54f * s, energyRowH), "能量", hudTinyStyle, energyLabelColor, true);
+        HudTextEx(new Rect(bx, energyRowY, 64f * s, energyRowH), "技能能量", hudTinyStyle, energyLabelColor, true);
 
-        float segStart = bx + 54f * s;
+        float segStart = bx + 64f * s;
         float segGap = 5f * s;
-        float segW = (bw - 54f * s - segGap * (chargeSlots - 1)) / chargeSlots;
+        float segW = (bw - 64f * s - segGap * (chargeSlots - 1)) / chargeSlots;
         for (int i = 0; i < chargeSlots; i++)
         {
             Rect seg = new Rect(segStart + i * (segW + segGap), energyRowY + (energyRowH - energyH) * 0.5f, segW, energyH);
@@ -2819,7 +2840,7 @@ Vector3 PickSpawnCell()
             Color keyColor = on ? new Color(1f, 1f, 1f, 0.62f)
                            : ready ? new Color(1f, 0.83f, 0.37f, 0.85f)
                                    : new Color(1f, 1f, 1f, 0.46f);
-            HudText(new Rect(slot.x + 9f * s, slot.y, 14f * s, slotH), (i + 1).ToString(), hudKeyStyle, keyColor);
+            HudText(new Rect(slot.x + 9f * s, slot.y, 14f * s, slotH), "QER"[i].ToString(), hudKeyStyle, keyColor);
 
             Color nameColor = on ? Color.white : ready ? HudCream : new Color(0.88f, 0.90f, 0.94f, 0.92f);
             HudText(new Rect(slot.x + 24f * s, slot.y, slotW - 30f * s, slotH), skillNames[i], hudSkillCardStyle, nameColor);
@@ -2836,25 +2857,25 @@ Vector3 PickSpawnCell()
         if (player != null)
         {
             string buffLine = "";
-            if (shieldArmed) buffLine = "护盾 · 可挡一次（" + shieldTimer.ToString("0") + " 秒）";
-            else if (player.IsSilent) buffLine = "无声 " + player.SilenceLeft.ToString("0.0") + " 秒";
-            else if (player.IsStaminaLocked) buffLine = "体力锁定 " + player.StaminaLockLeft.ToString("0.0") + " 秒";
+            if (shieldArmed) buffLine += (buffLine.Length > 0 ? "   " : "") + "护盾 · 可挡一次（" + shieldTimer.ToString("0") + " 秒）";
+            if (player.IsSilent) buffLine += (buffLine.Length > 0 ? "   " : "") + "无声 " + player.SilenceLeft.ToString("0.0") + " 秒";
+            if (player.IsStaminaLocked) buffLine += (buffLine.Length > 0 ? "   " : "") + "体力锁定 " + player.StaminaLockLeft.ToString("0.0") + " 秒";
             if (buffLine.Length > 0)
                 HudText(new Rect(0f, bh - 236f * s, sw, 26f * s), buffLine, hudCenterStyle, new Color(0.55f, 0.95f, 1f));
         }
 
         // —— 陷阱交互提示 / 状态 ——
-        DrawItemBar();
+        DrawItemBar(s);
         DrawHazardPrompt();
 
-        if (IsPlaying && trapNear != null)
+        if (IsPlaying && !doorFocus && trapNear != null)
         {
             float pulse = 0.85f + 0.15f * Mathf.Sin(Time.time * 6.2f);
 
             if (trapNear.State == MazeTrap.TrapState.Inactive)
             {
                 string promptLeft = "按住";
-                string promptRight = doorFocus ? "上膛" : "激活陷阱";
+                string promptRight = "激活陷阱";
                 float keyD = 38f * s;
                 float gap = 12f * s;
                 float lw = hudPromptStyle.CalcSize(new GUIContent(promptLeft)).x;
@@ -2863,7 +2884,7 @@ Vector3 PickSpawnCell()
                 float plateW = totalW + 36f * s;
                 float plateH = keyD + 34f * s;
                 float plateX = (sw - totalW) * 0.5f - 18f * s;
-                float plateY = doorFocus ? bh * 0.72f : bh * 0.63f;
+                float plateY = bh * 0.63f;
 
                 HudBox(new Rect(plateX, plateY, plateW, plateH), 13f * s,
                     new Color(0.12f, 0.06f, 0.02f, 0.64f), new Color(1f, 0.58f, 0.16f, 0.6f * pulse), Mathf.Max(1f, 1.3f * s), true);
@@ -2874,7 +2895,7 @@ Vector3 PickSpawnCell()
 
                 Rect keyRect = new Rect(tx + lw + gap, ty, keyD, keyD);
                 HudBox(keyRect, 8f * s, new Color(0.74f, 0.36f, 0.06f, 0.94f), new Color(1f, 0.86f, 0.55f, 0.95f * pulse), Mathf.Max(1f, 1.6f * s), false);
-                HudText(keyRect, doorFocus ? "E" : "F", hudKeyCapStyle, Color.white);
+                HudText(keyRect, "F", hudKeyCapStyle, Color.white);
                 HudTextEx(new Rect(keyRect.xMax + gap, ty, rw, keyD), promptRight, hudPromptStyle, new Color(1f, 0.97f, 1f), true);
 
                 float holdK = Mathf.Clamp01(trapHoldTimer / Mathf.Max(0.01f, trapArmHoldSeconds));
@@ -2882,13 +2903,13 @@ Vector3 PickSpawnCell()
             }
             else if (trapNear.State == MazeTrap.TrapState.Armed)
             {
-                HudTextEx(new Rect(0f, doorFocus ? bh * 0.72f : bh * 0.63f, sw, 30f * s),
+                HudTextEx(new Rect(0f, bh * 0.63f, sw, 30f * s),
                     "陷阱已激活 · 追猎者踩中会定身 " + trapRootSeconds.ToString("0.#") + " 秒",
                     hudCenterStyle, new Color(1f, 0.68f, 0.28f), true);
             }
             else
             {
-                HudTextEx(new Rect(0f, doorFocus ? bh * 0.72f : bh * 0.63f, sw, 30f * s),
+                HudTextEx(new Rect(0f, bh * 0.63f, sw, 30f * s),
                     "陷阱复位中 " + trapNear.RecoverLeft.ToString("0.0") + " 秒",
                     hudCenterStyle, new Color(0.88f, 0.5f, 0.42f), true);
             }
@@ -2899,7 +2920,7 @@ Vector3 PickSpawnCell()
         {
             float pulse = 0.85f + 0.15f * Mathf.Sin(Time.time * 6.2f);
             string promptLeft = "轻按";
-            string promptRight = doorNear.IsOpenTarget ? "关门" : "开门";
+            string promptRight = doorNear.IsJammed ? ("已卡住 " + doorNear.JamLeft.ToString("0.0") + "s") : (doorNear.IsOpenTarget ? "关门" : "开门");
             float keyD = 38f * s;
             float gap = 12f * s;
             float lw = hudPromptStyle.CalcSize(new GUIContent(promptLeft)).x;
@@ -2922,7 +2943,7 @@ Vector3 PickSpawnCell()
             HudText(keyRect, "F", hudKeyCapStyle, Color.white);
             HudTextEx(new Rect(keyRect.xMax + gap, ty, rw, keyD), promptRight, hudPromptStyle, new Color(1f, 0.97f, 1f), true);
 
-            if (!doorNear.IsOpenTarget && trapNear == null)
+            if (!doorNear.IsOpenTarget && !doorNear.IsJammed && trapNear == null)
                 HudTextEx(new Rect(0f, plateY + plateH + 4f * s, sw, 24f * s),
                     "它靠近时会撞开", hudCenterStyle, new Color(0.55f, 0.9f, 1f), true);
         }
