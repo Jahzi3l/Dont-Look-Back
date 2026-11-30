@@ -271,8 +271,8 @@ public static class HospitalShellBuilder
     {
         int n = 0;
         n += BuildMainStair(p);
-        n += BuildEdgeStair(p, "NW", 4f, 6f, 10f, 4f, 6f);
-        n += BuildEdgeStair(p, "SE", 76f, 78f, 78f, 72f, 76f);
+        n += BuildEdgeStair(p, "NW", 4f, 6f, 10f, 4f, 6f, true);
+        n += BuildEdgeStair(p, "SE", 76f, 78f, 76f, 70f, 76f, false);
         return n;
     }
 
@@ -311,7 +311,7 @@ public static class HospitalShellBuilder
         return n;
     }
 
-    static int BuildEdgeStair(Transform p, string name, float x0, float x1, float zBottom, float zTop, float railX)
+    static int BuildEdgeStair(Transform p, string name, float x0, float x1, float zBottom, float zTop, float railX, bool railGapAtTop)
     {
         int n = 0;
         float dir = Mathf.Sign(zTop - zBottom);
@@ -323,11 +323,17 @@ public static class HospitalShellBuilder
                 Mathf.Min(zA, zB), Mathf.Max(zA, zB), 0f, (i + 1) * Riser, _concrete);
         }
 
-        float zLo = Mathf.Min(zBottom, zTop);
-        float zHi = Mathf.Max(zBottom, zTop);
-        float yLo = (zBottom < zTop) ? 0f : GridSpec.FloorH;
-        float yHi = (zBottom < zTop) ? GridSpec.FloorH : 0f;
-        n += SlopedRail(p, name + "_Rail", railX, zLo, zHi, yLo, yHi);
+        // 内侧栏杆在出口/入口留 2m 缺口：NW 留顶部（zTop 端），SE 留底部（zBottom 端）。
+        // 不留口的话，玩家爬到顶会被栏杆和环墙夹住，或者从房间进不了梯口。
+        float railStart = zBottom;
+        float railEnd = zTop;
+        if (railGapAtTop) railEnd = zTop - dir * 2f;
+        else railStart = zBottom + dir * 2f;
+        float t0 = (railStart - zBottom) / (zTop - zBottom);
+        float t1 = (railEnd - zBottom) / (zTop - zBottom);
+        float y0 = Mathf.Lerp(0f, GridSpec.FloorH, t0);
+        float y1 = Mathf.Lerp(0f, GridSpec.FloorH, t1);
+        n += SlopedRail(p, name + "_Rail", railX, railStart, railEnd, y0, y1);
         return n;
     }
 
