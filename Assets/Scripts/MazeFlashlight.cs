@@ -1,29 +1,39 @@
 using UnityEngine;
 
 /// <summary>
-/// 手电：F 开关，电量随时间消耗。
-/// 满电 100、开局 65、每秒 0.4；开灯 12m、关灯 4m 微光；
+/// 手电：V 开关，电量随时间消耗；按 1 强光爆闪（不再需要道具，消耗电量）。
+/// 满电 100、开局 65、每秒 0.4；开灯 16m / 强度 4.2 / 锥角 58°，关灯 4m 微光；
 /// 低于 20% 闪烁，低于 5% 自动熄灭；拾取电池 +30%。
+/// 爆闪：25 电、3 秒冷却、10 米内定身 3 秒。
 /// </summary>
 public class MazeFlashlight : MonoBehaviour
 {
     public float maxCharge = 100f;
     public float startCharge = 65f;
     public float drainPerSecond = 0.4f;
-    public float rangeOn = 12f;
+    public float rangeOn = 16f;
     public float rangeOff = 4f;
     public float lowThreshold = 20f;
     public float cutOffThreshold = 5f;
-    public float spotAngle = 46f;
-    public float intensityOn = 2.4f;
+    public float spotAngle = 58f;
+    public float intensityOn = 4.2f;
     public float intensityOff = 0.18f;
+
+    [Header("强光爆闪")]
+    public float flashCost = 25f;
+    public float flashCooldown = 3f;
+    public float flashRadius = 10f;
+    public float flashStunSeconds = 3f;
 
     public float Charge { get; private set; }
     public bool IsOn { get; private set; }
+    public float FlashCooldown01 { get { return flashCooldown > 0f ? Mathf.Clamp01(flashCd / flashCooldown) : 0f; } }
+    public bool FlashReady { get { return flashCd <= 0f && Charge >= flashCost; } }
     public float Charge01 { get { return maxCharge > 0f ? Mathf.Clamp01(Charge / maxCharge) : 0f; } }
 
     Light spot;
     float flickerSeed;
+    float flashCd;
     bool exhausted;
 
     void Awake()
@@ -56,6 +66,7 @@ public class MazeFlashlight : MonoBehaviour
     void Update()
     {
         if (Input.GetKeyDown(KeyCode.V)) Toggle();
+        if (flashCd > 0f) flashCd = Mathf.Max(0f, flashCd - Time.deltaTime);
 
         if (IsOn && Charge > 0f)
         {
@@ -84,6 +95,22 @@ public class MazeFlashlight : MonoBehaviour
         ApplyVisual();
     }
 
+    /// <summary>强光爆闪：扣电、进冷却；冷却中或电量不够返回 false。</summary>
+    public bool TrySpendFlash()
+    {
+        if (flashCd > 0f) return false;
+        if (Charge < flashCost) return false;
+        Charge = Mathf.Max(0f, Charge - flashCost);
+        flashCd = flashCooldown;
+        if (Charge <= cutOffThreshold)
+        {
+            Charge = 0f;
+            SetOn(false);
+            exhausted = true;
+        }
+        return true;
+    }
+
     /// <summary>拾取电池：+30%，上限 100。</summary>
     public void AddCharge(float amount)
     {
@@ -97,6 +124,7 @@ public class MazeFlashlight : MonoBehaviour
         Charge = Mathf.Clamp(startCharge, 0f, maxCharge);
         IsOn = false;
         exhausted = false;
+        flashCd = 0f;
         ApplyVisual();
     }
 
@@ -136,5 +164,10 @@ public class MazeFlashlight : MonoBehaviour
         GUI.color = Color.white;
         GUI.Label(new Rect(bar.x, bar.y - 22f * s, 240f * s, 20f * s),
             "手电 " + Mathf.RoundToInt(ratio * 100f) + "%" + (IsOn ? " · 开" : " · 关") + "   [V]");
+
+        string flashText = flashCd > 0f
+            ? "爆闪 [1] 冷却 " + flashCd.ToString("0.0") + "s"
+            : (Charge >= flashCost ? "爆闪 [1] 就绪" : "爆闪 [1] 电量不足");
+        GUI.Label(new Rect(bar.x, bar.y + 14f * s, 260f * s, 20f * s), flashText);
     }
 }

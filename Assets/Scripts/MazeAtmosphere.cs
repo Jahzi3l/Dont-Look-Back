@@ -12,7 +12,7 @@ public static class MazeAtmosphere
     public static readonly Color Ambient = new Color(0.062f, 0.070f, 0.084f);
     public static readonly Color FogColor = new Color(0.010f, 0.012f, 0.016f);
     public static readonly Color Background = new Color(0.007f, 0.008f, 0.011f);
-    public const float FogDensity = 0.03f;
+    public const float FogDensity = 0.022f;
     public const float ShadowDistance = 28f;
 
     public static void Apply()

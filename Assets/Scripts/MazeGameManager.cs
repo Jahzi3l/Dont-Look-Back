@@ -112,6 +112,7 @@ public float spawnMaxFrac = 0.85f;
 
     MazePower power = new MazePower();
     Transform fuelRoot;
+    Transform guardRailsRoot;
     Transform generatorRoot;
     Vector3 generatorPos;
     readonly List<MazeFuel> fuels = new List<MazeFuel>();
@@ -308,6 +309,7 @@ public float spawnMaxFrac = 0.85f;
         }
 
         if (useBraidMaze) BraidMaze();
+        BuildGuardRails();
         MazeChaser.ResetGrid();
         StartNewGame();
     }
@@ -1881,9 +1883,10 @@ Vector3 PickSpawnCell()
         int[] ys = { 5, 5, 20, 20, 35, 35 };
         for (int layer = 0; layer < 3; layer++)
         {
+            // 爆闪已改成手电自带，地图上只放门楔和诱饵：各 3 个，保持每层 6 个。
             for (int i = 0; i < 6; i++)
             {
-                MazeItemKind kind = (MazeItemKind)(i % 3);
+                MazeItemKind kind = (i % 2 == 0) ? MazeItemKind.Wedge : MazeItemKind.Decoy;
                 items.Add(MazeItemPickup.Create(itemRoot, kind, layer, xs[i], ys[i], i));
             }
         }
@@ -1922,6 +1925,14 @@ Vector3 PickSpawnCell()
     void UseItem(MazeItemKind kind)
     {
         if (!IsPlaying || player == null) return;
+
+        // 强光爆闪：手电自带，不再消耗道具，改为扣电量。
+        if (kind == MazeItemKind.Flash)
+        {
+            UseFlashBurst();
+            return;
+        }
+
         if (itemCounts[(int)kind] <= 0)
         {
             ShowSkillToast("没有" + MazeItemName(kind), 1f);
@@ -1937,22 +1948,7 @@ Vector3 PickSpawnCell()
         itemCounts[(int)kind]--;
         itemsUsed++;
 
-        if (kind == MazeItemKind.Flash)
-        {
-            int n = 0;
-            for (int i = 0; i < chasers.Count; i++)
-            {
-                MazeChaser c = chasers[i];
-                if (c == null) continue;
-                if (Mathf.Abs(c.transform.position.y - player.transform.position.y) > 2.2f) continue;
-                if (Vector3.Distance(c.transform.position, player.transform.position) > 8f) continue;
-                c.Snare(2.5f);
-                n++;
-            }
-            skillFlash = 0.35f;
-            ShowSkillToast("强光爆闪 · 定住 " + n + " 只追猎者", 1.4f);
-        }
-        else if (kind == MazeItemKind.Wedge)
+        if (kind == MazeItemKind.Wedge)
         {
             doorNear.Jam(wedgeSeconds);
             ShowSkillToast("门楔 · 门被卡住 " + wedgeSeconds.ToString("0") + " 秒", 1.4f);
@@ -1978,6 +1974,40 @@ Vector3 PickSpawnCell()
             skillFlash = 0.25f;
             ShowSkillToast("诱饵 · 响声引向 5 米外" + (n > 0 ? "（" + n + " 只听见）" : ""), 1.4f);
         }
+    }
+
+    void UseFlashBurst()
+    {
+        MazeFlashlight flash = player.GetComponent<MazeFlashlight>();
+        if (flash == null)
+        {
+            ShowSkillToast("手电不见了", 1f);
+            return;
+        }
+        if (flash.FlashCooldown01 > 0f)
+        {
+            ShowSkillToast("爆闪冷却中 " + (flash.FlashCooldown01 * flash.flashCooldown).ToString("0.0") + "s", 1f);
+            return;
+        }
+        if (!flash.FlashReady)
+        {
+            ShowSkillToast("电量不足，爆闪要 " + Mathf.RoundToInt(flash.flashCost) + "%", 1.3f);
+            return;
+        }
+
+        flash.TrySpendFlash();
+        int n = 0;
+        for (int i = 0; i < chasers.Count; i++)
+        {
+            MazeChaser c = chasers[i];
+            if (c == null) continue;
+            if (Mathf.Abs(c.transform.position.y - player.transform.position.y) > 2.2f) continue;
+            if (Vector3.Distance(c.transform.position, player.transform.position) > flash.flashRadius) continue;
+            c.Snare(flash.flashStunSeconds);
+            n++;
+        }
+        skillFlash = 0.35f;
+        ShowSkillToast("强光爆闪 · 定住 " + n + " 只追猎者（-" + Mathf.RoundToInt(flash.flashCost) + "% 电）", 1.4f);
     }
 
     // ===== B1 备用发电机 / 供电 =====
@@ -2135,6 +2165,92 @@ Vector3 PickSpawnCell()
         rr.sharedMaterial = MakeAdditiveMaterial(GetRadialGlowTexture(), new Color(1f, 0.55f, 0.20f, 0.30f));
     }
 
+    // ===== 护栏：中庭挑空、边梯井能摔下去的楼板边沿 =====
+    void BuildGuardRails()
+    {
+        if (guardRailsRoot != null) return;
+        // 场景里原有的 Guard_F2_* 是几段短护栏，会和这套整边护栏叠在一起：先关掉。
+        Transform[] sceneTs = GameObject.FindObjectsOfType<Transform>();
+        for (int i = 0; i < sceneTs.Length; i++)
+        {
+            if (sceneTs[i] != null && sceneTs[i].name.StartsWith("Guard_F2_")) sceneTs[i].gameObject.SetActive(false);
+        }
+        GameObject root = new GameObject("GuardRails");
+        root.transform.position = Vector3.zero;
+        guardRailsRoot = root.transform;
+
+        Material metal = MakeGateMaterial(new Color(0.16f, 0.17f, 0.19f), new Color(0.02f, 0.02f, 0.02f));
+
+        // F1 中庭洞口（楼面 0）：西/南/北两翼封死；东侧 z39..43 是通往主梯平台的桥口，留空。
+        RailSeg(root.transform, metal, "F1_Atrium_W", 32f, 32f, 32f, 50f, 0f);
+        RailSeg(root.transform, metal, "F1_Atrium_S", 32f, 50f, 32f, 32f, 0f);
+        RailSeg(root.transform, metal, "F1_Atrium_N1", 32f, 39f, 50f, 50f, 0f);
+        RailSeg(root.transform, metal, "F1_Atrium_N2", 43f, 50f, 50f, 50f, 0f);
+        RailSeg(root.transform, metal, "F1_Atrium_E1", 50f, 50f, 32f, 39f, 0f);
+        RailSeg(root.transform, metal, "F1_Atrium_E2", 50f, 50f, 43f, 50f, 0f);
+        // 岛板（主梯平台 + 桥）两侧也是挑空：南北沿留主梯上下口，西端全封。
+        RailSeg(root.transform, metal, "F1_Landing_S_W", 38f, 39f, 39f, 39f, 0f);
+        RailSeg(root.transform, metal, "F1_Landing_S_E", 43f, 50f, 39f, 39f, 0f);
+        RailSeg(root.transform, metal, "F1_Landing_N_W", 38f, 39f, 43f, 43f, 0f);
+        RailSeg(root.transform, metal, "F1_Landing_N_E", 43f, 50f, 43f, 43f, 0f);
+        RailSeg(root.transform, metal, "F1_Landing_W", 38f, 38f, 39f, 43f, 0f);
+
+
+        // F2 中庭洞口（楼面 4.2）：四边封死，主梯穿出处 x39..43 留开口。
+        RailSeg(root.transform, metal, "F2_Atrium_W", 32f, 32f, 32f, 50f, 4.2f);
+        RailSeg(root.transform, metal, "F2_Atrium_S", 32f, 50f, 32f, 32f, 4.2f);
+        RailSeg(root.transform, metal, "F2_Atrium_N1", 32f, 39f, 50f, 50f, 4.2f);
+        RailSeg(root.transform, metal, "F2_Atrium_N2", 43f, 50f, 50f, 50f, 4.2f);
+        RailSeg(root.transform, metal, "F2_Atrium_E", 50f, 50f, 32f, 50f, 4.2f);
+
+        // F2 两个边梯井：封三边，楼梯进出的那一边留空。
+        RailSeg(root.transform, metal, "F2_WellNW_W", 4f, 4f, 4f, 10f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellNW_E", 6f, 6f, 4f, 10f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellNW_S", 4f, 6f, 10f, 10f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellSE_W", 76f, 76f, 72f, 78f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellSE_E", 78f, 78f, 72f, 78f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellSE_S", 76f, 76f, 78f, 78f, 4.2f);
+
+        Debug.Log("[Rails] 护栏就位 · 中庭挑空 2 层 + 边梯井 2 处");
+    }
+
+    /// <summary>沿 x 或 z 轴的一段直护栏：顶部扶手 + 中横杆 + 每 2m 一根立柱。y0 是楼面高度。</summary>
+    void RailSeg(Transform root, Material mat, string name, float x0, float x1, float z0, float z1, float y0)
+    {
+        bool alongZ = Mathf.Abs(x1 - x0) < 0.01f;
+        float len = alongZ ? Mathf.Abs(z1 - z0) : Mathf.Abs(x1 - x0);
+        if (len < 0.2f) return;
+        float cx = (x0 + x1) * 0.5f;
+        float cz = (z0 + z1) * 0.5f;
+
+        Vector3 topSize = alongZ ? new Vector3(0.07f, 0.07f, len + 0.07f) : new Vector3(len + 0.07f, 0.07f, 0.07f);
+        Vector3 midSize = alongZ ? new Vector3(0.05f, 0.05f, len) : new Vector3(len, 0.05f, 0.05f);
+        RailBox(root, mat, name + "_Top", new Vector3(cx, y0 + 1.08f, cz), topSize);
+        RailBox(root, mat, name + "_Mid", new Vector3(cx, y0 + 0.55f, cz), midSize);
+
+        int n = Mathf.Max(2, Mathf.CeilToInt(len / 2f) + 1);
+        for (int i = 0; i < n; i++)
+        {
+            float t = n <= 1 ? 0f : i / (float)(n - 1);
+            float px = Mathf.Lerp(x0, x1, t);
+            float pz = Mathf.Lerp(z0, z1, t);
+            RailBox(root, mat, name + "_P" + i, new Vector3(px, y0 + 0.54f, pz), new Vector3(0.07f, 1.08f, 0.07f));
+        }
+    }
+
+    void RailBox(Transform root, Material mat, string name, Vector3 center, Vector3 size)
+    {
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        go.name = name;
+        go.transform.SetParent(root, false);
+        go.transform.position = center;
+        go.transform.localScale = size;
+        Renderer r = go.GetComponent<Renderer>();
+        r.sharedMaterial = mat;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        r.receiveShadows = false;
+    }
+
     void BuildFuels(Vector3 spawn)
     {
         if (fuelRoot != null) { Destroy(fuelRoot.gameObject); fuelRoot = null; }
@@ -2143,17 +2259,23 @@ Vector3 PickSpawnCell()
         fuelRoot.SetParent(transform, false);
         fuels.Clear();
 
-        bool[,] open = MazeChaser.OpenGrid;
+        // 刷点前先以玩家出生点为源重建三层复合距离场，后面用它做「走不走得到」的保险。
+        MazeChaser.RebuildField(spawn);
+
         for (int n = 0; n < 2; n++)
         {
+            // 第一桶只在 F1/F2，第二桶才可能落 B1：保证玩家先拿到一桶能继续玩。
+            int maxLayer = (n == 0) ? 2 : 3;
             int bestX = -1, bestY = -1, bestLayer = 0;
             float bestScore = -999f;
-            for (int i = 0; i < 420; i++)
+            for (int i = 0; i < 600; i++)
             {
-                int layer = (n == 0) ? Random.Range(0, 2) : Random.Range(0, 3);
+                int layer = Random.Range(0, maxLayer);
                 int x = Random.Range(3, gridW - 3);
                 int y = Random.Range(3, gridH - 3);
-                if (!open[x, y]) continue;
+                if (!MazeChaser.IsOpenCell(layer, x, y)) continue;
+                if (MazeChaser.DistanceSteps(layer, x, y) < 0) continue;
+
                 Vector3 p = MazeChaser.CellCenter(layer, x, y);
                 if (Vector3.Distance(p, spawn) < 15f) continue;
                 if (Vector3.Distance(p, exitPos) < 10f) continue;
@@ -2165,25 +2287,32 @@ Vector3 PickSpawnCell()
                 if (close) continue;
 
                 int openN = 0;
-                if (open[x + 1, y]) openN++;
-                if (open[x - 1, y]) openN++;
-                if (open[x, y + 1]) openN++;
-                if (open[x, y - 1]) openN++;
+                if (MazeChaser.IsOpenCell(layer, x + 1, y)) openN++;
+                if (MazeChaser.IsOpenCell(layer, x - 1, y)) openN++;
+                if (MazeChaser.IsOpenCell(layer, x, y + 1)) openN++;
+                if (MazeChaser.IsOpenCell(layer, x, y - 1)) openN++;
                 float score = (4 - openN) * 8f + Random.value * 4f;
                 if (score > bestScore) { bestScore = score; bestX = x; bestY = y; bestLayer = layer; }
             }
+
             if (bestX < 0)
             {
-                for (int i = 0; i < 300 && bestX < 0; i++)
+                // 兜底：宁可离得近，也绝不刷到走不到的地方。
+                for (int i = 0; i < 800 && bestX < 0; i++)
                 {
+                    int layer = Random.Range(0, maxLayer);
                     int x = Random.Range(3, gridW - 3);
                     int y = Random.Range(3, gridH - 3);
-                    if (!open[x, y]) continue;
-                    bestX = x; bestY = y; bestLayer = (n == 0) ? 0 : 1;
+                    if (!MazeChaser.IsOpenCell(layer, x, y)) continue;
+                    if (MazeChaser.DistanceSteps(layer, x, y) < 0) continue;
+                    bestX = x; bestY = y; bestLayer = layer;
                 }
             }
+
             if (bestX >= 0)
                 fuels.Add(MazeFuel.Create(fuelRoot, bestLayer, bestX, bestY, n));
+            else
+                Debug.LogWarning("[Power] 燃料刷点失败，第 " + (n + 1) + " 桶没有生成");
         }
     }
 
@@ -2321,17 +2450,34 @@ Vector3 PickSpawnCell()
         float total = w * 3f + gap * 2f;
         float x = Screen.width - total - 20f * s;
         float y = Screen.height - h - 16f * s;
+        MazeFlashlight flash = player != null ? player.GetComponent<MazeFlashlight>() : null;
         for (int i = 0; i < 3; i++)
         {
             Rect r = new Rect(x + i * (w + gap), y, w, h);
-            bool has = itemCounts[i] > 0;
+
+            bool has;
+            string label;
+            if (i == 0)
+            {
+                bool ready = flash != null && flash.FlashReady;
+                has = ready;
+                label = "[1] 爆闪 " + (flash == null ? "—"
+                    : flash.FlashCooldown01 > 0f ? Mathf.CeilToInt(flash.FlashCooldown01 * flash.flashCooldown) + "s"
+                    : (ready ? "就绪" : "电量不足"));
+            }
+            else
+            {
+                has = itemCounts[i] > 0;
+                label = "[" + (i + 1) + "] " + MazeItemName((MazeItemKind)i) + " x" + itemCounts[i];
+            }
+
             Color fill = has ? new Color(0.04f, 0.06f, 0.10f, 0.46f)
                              : new Color(0.04f, 0.06f, 0.10f, 0.24f);
             Color border = has ? new Color(1f, 0.83f, 0.37f, 0.45f)
                                : new Color(1f, 1f, 1f, 0.18f);
             HudBox(r, 8f * s, fill, border, Mathf.Max(1f, s), false);
             HudText(new Rect(r.x + 9f * s, r.y, r.width - 12f * s, r.height),
-                "[" + (i + 1) + "] " + MazeItemName((MazeItemKind)i) + " x" + itemCounts[i],
+                label,
                 hudSkillCardStyle, has ? HudCream : new Color(1f, 1f, 1f, 0.42f));
         }
     }
@@ -3284,32 +3430,49 @@ Vector3 PickSpawnCell()
         return new Vector3(x * cell + cell * 0.5f, MazeChaser.GroundY, y * cell + cell * 0.5f);
     }
 
-    // 传送门移除后的坠落兜底：把玩家放回最近的可走格，别再靠传送门。
+    // 坠落兜底：按玩家当前所在层找最近的静态可走格，修好 y 高度再放回去。
     void RecoverPlayerFromFall()
     {
         if (player == null) return;
-        bool[,] open = MazeChaser.OpenGrid;
         Vector3 p = player.transform.position;
-        int cx = Mathf.Clamp(Mathf.RoundToInt((p.x - cell * 0.5f) / cell), 0, gridW - 1);
-        int cy = Mathf.Clamp(Mathf.RoundToInt((p.z - cell * 0.5f) / cell), 0, gridH - 1);
-        Vector3 dest = CellCenter(cx, cy);
-        bool found = open[cx, cy];
-        for (int r = 1; r <= 8 && !found; r++)
+        int layer = PlayerLayer();
+        int cx = Mathf.Clamp(Mathf.RoundToInt((p.x - cell * 0.5f) / cell), 1, gridW - 2);
+        int cy = Mathf.Clamp(Mathf.RoundToInt((p.z - cell * 0.5f) / cell), 1, gridH - 2);
+
+        int bx = -1, by = -1, bl = layer;
+        for (int r = 0; r <= 8 && bx < 0; r++)
         {
-            for (int dx = -r; dx <= r && !found; dx++)
+            for (int dx = -r; dx <= r && bx < 0; dx++)
             {
-                for (int dy = -r; dy <= r && !found; dy++)
+                for (int dy = -r; dy <= r && bx < 0; dy++)
                 {
                     int nx = cx + dx;
                     int ny = cy + dy;
-                    if (nx < 1 || ny < 1 || nx >= gridW - 1 || ny >= gridH - 1) continue;
-                    if (!open[nx, ny]) continue;
-                    dest = CellCenter(nx, ny);
-                    found = true;
+                    if (!MazeChaser.IsOpenCell(layer, nx, ny)) continue;
+                    bx = nx; by = ny;
                 }
             }
         }
-        if (!found) dest = startPos;
+
+        if (bx < 0)
+        {
+            // 当前层整个找不到落点（极少见）：按 F1 -> B1 -> F2 顺序换层。
+            int[] order = { MazeChaser.LayerF1, MazeChaser.LayerB1, MazeChaser.LayerF2 };
+            for (int t = 0; t < order.Length && bx < 0; t++)
+            {
+                int li = order[t];
+                if (li == layer) continue;
+                for (int x = 1; x < gridW - 1 && bx < 0; x++)
+                    for (int y = 1; y < gridH - 1 && bx < 0; y++)
+                        if (MazeChaser.IsOpenCell(li, x, y)) { bx = x; by = y; bl = li; }
+            }
+        }
+
+        Vector3 dest;
+        if (bx >= 0)
+            dest = new Vector3(bx * cell + cell * 0.5f, MazeChaser.FloorY(bl), by * cell + cell * 0.5f);
+        else
+            dest = startPos;
 
         CharacterController cc = player.GetComponent<CharacterController>();
         if (cc != null) cc.enabled = false;
@@ -3355,7 +3518,8 @@ Vector3 PickSpawnCell()
         UpdateItems(Time.deltaTime);
         UpdatePowerSystem(Time.deltaTime);
 
-        if (player != null && player.transform.position.y < -3f)
+        // B1 站立高度本身就是 -3.3，旧阈值 -3 会把正常下楼的玩家当成坠落弹回 F1。
+        if (player != null && player.transform.position.y < MazeChaser.LowerY - 2.5f)
         {
             RecoverPlayerFromFall();
             return;

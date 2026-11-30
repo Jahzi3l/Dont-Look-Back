@@ -180,12 +180,6 @@ public class MazeChaser : MonoBehaviour
         return openByLayer[layer][x, y];
     }
 
-    public static bool IsOpenCell(int layer, int x, int y)
-    {
-        EnsureGrid();
-        return openByLayer[layer][x, y];
-    }
-
     static void EnsureGrid()
     {
         if (openByLayer != null) return;
@@ -264,6 +258,26 @@ public class MazeChaser : MonoBehaviour
     public static bool[,] OpenGrid
     {
         get { EnsureGrid(); return openByLayer[LayerF1]; }
+    }
+
+    /// <summary>某层 (x,y) 是否可走（带边界检查）。</summary>
+    public static bool IsOpenCell(int layer, int x, int y)
+    {
+        EnsureGrid();
+        if (layer < 0 || layer >= openByLayer.Length) return false;
+        if (x < 0 || y < 0 || x >= GridW || y >= GridH) return false;
+        return openByLayer[layer][x, y];
+    }
+
+    /// <summary>最近一次 RebuildField 之后，源点到 (layer,x,y) 的步数；-1 = 不可达。</summary>
+    public static int DistanceSteps(int layer, int x, int y)
+    {
+        EnsureGrid();
+        if (distAll == null) return -1;
+        if (layer < 0 || layer >= openByLayer.Length) return -1;
+        if (x < 0 || y < 0 || x >= GridW || y >= GridH) return -1;
+        if (!openByLayer[layer][x, y]) return -1;
+        return distAll[Node(layer, x, y)];
     }
 
     /// <summary>地图被打环修改后调用：清掉静态网格缓存，下次访问重新扫描。</summary>
