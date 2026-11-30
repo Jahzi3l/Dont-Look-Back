@@ -28,8 +28,8 @@ public class MazeDoor : MonoBehaviour
     public float doorHeight = 2.18f;
     public bool startOpen = true;
     public float openSeconds = 0.42f;
-    // 东西向门用 -90°，南北向门用 +90°，保证门板始终往房间一侧收。
-    public float openDegrees = -90f;
+    // corridorDir 指向走廊；门统一 +90°，门板往背离走廊的房间一侧收。
+    public float openDegrees = 90f;
 
     [Header("运行时生成的可视部件（Builder 会填）")]
     public Transform hinge;
@@ -40,8 +40,13 @@ public class MazeDoor : MonoBehaviour
     bool targetOpen;
     float open01;
     float chaserCooldown;
+    float jammedUntil;
 
     public bool IsOpenTarget { get { return targetOpen; } }
+
+    /// <summary>被门楔卡住：玩家和追猎者都开不了，时间到了自动恢复。</summary>
+    public bool IsJammed { get { return Time.time < jammedUntil; } }
+    public float JamLeft { get { return Mathf.Max(0f, jammedUntil - Time.time); } }
 
     /// <summary>门板已经基本合上，玩家挤不过去。</summary>
     public bool IsClosed
@@ -87,7 +92,16 @@ public class MazeDoor : MonoBehaviour
         targetOpen = startOpen;
         open01 = startOpen ? 1f : 0f;
         chaserCooldown = 0f;
+        jammedUntil = 0f;
         ApplyOpen();
+    }
+
+    /// <summary>门楔：把门关上并锁住一段时间，玩家和追猎者都推不开。</summary>
+    public void Jam(float seconds)
+    {
+        if (seconds <= 0f) return;
+        jammedUntil = Mathf.Max(jammedUntil, Time.time + seconds);
+        SetOpen(false, false);
     }
 
     public void Toggle()
@@ -97,6 +111,7 @@ public class MazeDoor : MonoBehaviour
 
     public void SetOpen(bool open, bool instant)
     {
+        if (open && IsJammed) return;
         targetOpen = open;
         if (instant)
         {
@@ -108,6 +123,7 @@ public class MazeDoor : MonoBehaviour
     /// <summary>追猎者撞门：冷却内只触发一次，返回是否真的把门打开了。</summary>
     public bool OpenForChaser()
     {
+        if (IsJammed) return false;
         if (chaserCooldown > 0f) return false;
         chaserCooldown = 0.9f;
         if (targetOpen) return false;
@@ -144,9 +160,9 @@ public class MazeDoor : MonoBehaviour
     }
 
     // =====================================================================
-    // 几何：门根在门洞靠走廊一侧的平面上，本地 +z 沿门板长度，向本地 -x（门洞内）打开
+    // 几何：门根在门洞中心，本地 +z 沿门板长度，corridorDir 指向走廊，门板向本地 +x（房间一侧）打开
     // =====================================================================
-    public void BuildDoorGeometry(Material wood, Material iron, Material glow)
+    public void BuildDoorGeometry(Material wood, Material iron, Material glow, bool buildFrame = true)
     {
         if (hinge != null) return;
 
@@ -159,10 +175,13 @@ public class MazeDoor : MonoBehaviour
         float h = doorHeight;
         float half = w * 0.5f;
 
-        CreateBox(transform, "Post_L", new Vector3(0f, 1.2f, -half - 0.06f), new Vector3(0.16f, 2.4f, 0.16f), iron);
-        CreateBox(transform, "Post_R", new Vector3(0f, 1.2f, half + 0.06f), new Vector3(0.16f, 2.4f, 0.16f), iron);
-        CreateBox(transform, "Lintel", new Vector3(0f, 2.3f, 0f), new Vector3(0.18f, 0.18f, w + 0.4f), iron);
-        CreateBox(transform, "Threshold", new Vector3(0f, 0.03f, 0f), new Vector3(0.26f, 0.06f, w), iron);
+        if (buildFrame)
+        {
+            CreateBox(transform, "Post_L", new Vector3(0f, 1.2f, -half - 0.06f), new Vector3(0.16f, 2.4f, 0.16f), iron);
+            CreateBox(transform, "Post_R", new Vector3(0f, 1.2f, half + 0.06f), new Vector3(0.16f, 2.4f, 0.16f), iron);
+            CreateBox(transform, "Lintel", new Vector3(0f, 2.3f, 0f), new Vector3(0.18f, 0.18f, w + 0.4f), iron);
+            CreateBox(transform, "Threshold", new Vector3(0f, 0.03f, 0f), new Vector3(0.26f, 0.06f, w), iron);
+        }
 
         GameObject hingeGo = new GameObject("Hinge");
         hingeGo.transform.SetParent(transform, false);
@@ -178,7 +197,7 @@ public class MazeDoor : MonoBehaviour
         CreateBox(hinge, "Band_High", new Vector3(0f, h * 0.78f, half), new Vector3(0.13f, 0.12f, w - 0.12f), iron);
         CreateBox(hinge, "Handle", new Vector3(0.09f, 1.05f, half + w * 0.34f), new Vector3(0.06f, 0.2f, 0.06f), iron);
 
-        if (glow != null)
+        if (glow != null && buildFrame)
         {
             GameObject strip = CreateBox(transform, "Glow", new Vector3(0f, 2.22f, 0f), new Vector3(0.1f, 0.05f, w * 0.56f), glow);
             MeshRenderer mr = strip.GetComponent<MeshRenderer>();

@@ -65,16 +65,18 @@ public static class HospitalShellBuilder
         int outerCount = BuildOuterWalls(walls);
         int ringCount = BuildDistrictRings(walls, lintels);
         int stairCount = BuildStairs(stairs);
-        int doorCount = BuildDoors(doors);
         int partCount = BuildPartitions(parts);
+        int frameCount = BuildDoorFrames(doors);
         int staticCount = MarkStatic(mazeRoot);
+        int doorCount = BuildDoors(doors);
+        int partDoorCount = BuildPartitionDoors(doors);
 
         EditorSceneManager.MarkSceneDirty(scene);
         EditorSceneManager.SaveScene(scene, scene.path);
         AssetDatabase.SaveAssets();
         Debug.Log(string.Format(
-            "[Shell41] 重建完成：楼板 {0}、外墙 {1}、环墙 {2}、楼梯件 {3}、门 {4}、隔断 {5}；清理 {6} 个旧对象；场景 {7}",
-            slabCount, outerCount, ringCount, stairCount, doorCount, partCount, removed, scene.path));
+            "[Shell41] 重建完成：楼板 {0}、外墙 {1}、环墙 {2}、楼梯件 {3}、门框 {4}、隔断 {5}、走廊门 {6}、隔断门 {7}；清理 {8} 个旧对象；场景 {9}",
+            slabCount, outerCount, ringCount, stairCount, frameCount, partCount, doorCount, partDoorCount, removed, scene.path));
         Debug.Log("[Shell41] 静态合批标记：" + staticCount + " 个 MeshRenderer");
     }
 
@@ -355,7 +357,8 @@ public static class HospitalShellBuilder
 
     // ---------- 门 ----------
 
-    static int BuildDoors(Transform p)
+    /// <summary>门框（门柱、门头）先建，参与静态合批；门扇由 BuildDoors 单独挂 MazeDoor。</summary>
+    static int BuildDoorFrames(Transform p)
     {
         int n = 0;
         for (int i = 0; i < GridSpec.DoorGaps.Length; i++)
@@ -365,8 +368,6 @@ public static class HospitalShellBuilder
             bool alongX = (g.Z == r.yMin || g.Z == r.yMax - 1);
             float cx = (g.X + 0.5f) * GridSpec.Cell;
             float cz = (g.Z + 0.5f) * GridSpec.Cell;
-            float roomX = (r.x + r.width * 0.5f) * GridSpec.Cell;
-            float roomZ = (r.y + r.height * 0.5f) * GridSpec.Cell;
 
             for (int layer = 0; layer < GridSpec.LayerCount; layer++)
             {
@@ -385,45 +386,108 @@ public static class HospitalShellBuilder
                     n += Box(p, tag + "_J2", cx - 1f, cx + 1f, cz + 0.9f, cz + 1f, fy, fy + 2.1f, _trim);
                     n += Box(p, tag + "_Head", cx - 1f, cx + 1f, cz - 0.95f, cz + 0.95f, fy + 2.05f, fy + 2.15f, _trim);
                 }
-
-                float ang;
-                Vector3 hinge;
-                Vector3 local;
-                Vector3 scale;
-                if (alongX)
-                {
-                    hinge = new Vector3(cx - 0.9f, fy, cz);
-                    ang = (roomZ > cz) ? -25f : 25f;
-                    local = new Vector3(0.45f, 1.025f, 0f);
-                    scale = new Vector3(0.9f, 2.05f, 0.05f);
-                }
-                else
-                {
-                    hinge = new Vector3(cx, fy, cz - 0.9f);
-                    ang = (roomX > cx) ? 25f : -25f;
-                    local = new Vector3(0f, 1.025f, 0.45f);
-                    scale = new Vector3(0.05f, 2.05f, 0.9f);
-                }
-                n += Leaf(p, tag + "_Leaf", hinge, ang, local, scale);
             }
         }
         return n;
     }
 
-    static int Leaf(Transform p, string name, Vector3 hinge, float ang, Vector3 local, Vector3 scale)
+    static int BuildDoors(Transform p)
     {
-        GameObject pivot = new GameObject(name + "_Pivot");
-        pivot.transform.SetParent(p, false);
-        pivot.transform.localPosition = hinge;
-        pivot.transform.localRotation = Quaternion.Euler(0f, ang, 0f);
+        int n = 0;
+        for (int i = 0; i < GridSpec.DoorGaps.Length; i++)
+        {
+            GridSpec.DoorGap g = GridSpec.DoorGaps[i];
+            RectInt r = GridSpec.Districts[g.District];
+            bool alongX = (g.Z == r.yMin || g.Z == r.yMax - 1);
+            float cx = (g.X + 0.5f) * GridSpec.Cell;
+            float cz = (g.Z + 0.5f) * GridSpec.Cell;
+            float roomX = (r.x + r.width * 0.5f) * GridSpec.Cell;
+            float roomZ = (r.y + r.height * 0.5f) * GridSpec.Cell;
 
-        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        go.name = name;
-        go.transform.SetParent(pivot.transform, false);
-        go.transform.localPosition = local;
-        go.transform.localScale = scale;
-        go.GetComponent<MeshRenderer>().sharedMaterial = _door;
-        return 1;
+            int corridorX = g.X;
+            int corridorY = g.Z;
+            if (alongX) corridorY += (g.Z == r.yMin) ? -1 : 1;
+            else corridorX += (g.X == r.xMin) ? -1 : 1;
+
+            int roomCellX = Mathf.RoundToInt(roomX / GridSpec.Cell - 0.5f);
+            int roomCellY = Mathf.RoundToInt(roomZ / GridSpec.Cell - 0.5f);
+
+            // corridorDir 指向走廊（房间的反方向），门板才会往房间一侧开。
+            Vector3 dir = alongX
+                ? (roomZ > cz ? Vector3.back : Vector3.forward)
+                : (roomX > cx ? Vector3.left : Vector3.right);
+
+            for (int layer = 0; layer < GridSpec.LayerCount; layer++)
+            {
+                float fy = GridSpec.FloorY(layer);
+                string tag = "Door_" + GridSpec.DistrictNames[g.District] + "_" + g.X + "_" + g.Z + "_L" + layer;
+
+                GameObject go = new GameObject(tag);
+                go.transform.SetParent(p, false);
+                go.transform.localPosition = new Vector3(cx, fy, cz);
+
+                MazeDoor door = go.AddComponent<MazeDoor>();
+                door.cellX = g.X;
+                door.cellY = g.Z;
+                door.corridorX = corridorX;
+                door.corridorY = corridorY;
+                door.roomX = roomCellX;
+                door.roomY = roomCellY;
+                door.corridorDir = dir;
+                door.doorWidth = 1.88f;
+                door.doorHeight = 2.05f;
+                door.startOpen = false;
+                door.BuildDoorGeometry(_door, _trim, null, false);
+                EditorUtility.SetDirty(door);
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /// <summary>房间之间的隔断门：8 个区域 × 3 层，开局全开，玩家可以关上做临时安全屋。</summary>
+    static int BuildPartitionDoors(Transform p)
+    {
+        int n = 0;
+        for (int d = 0; d < GridSpec.Districts.Length; d++)
+        {
+            if (d == GridSpec.DistrictAtrium) continue;
+            RectInt r = GridSpec.Districts[d];
+            float x0 = (r.xMin + 1) * GridSpec.Cell;
+            float x1 = (r.xMax - 1) * GridSpec.Cell;
+            float z0 = (r.yMin + 1) * GridSpec.Cell;
+            float z1 = (r.yMax - 1) * GridSpec.Cell;
+            float zc = z0 + (z1 - z0) * 0.6f;
+            float gx = x0 + (x1 - x0) * 0.3f;
+            int roomCellX = Mathf.RoundToInt(((r.x + r.width * 0.5f) * GridSpec.Cell) / GridSpec.Cell - 0.5f);
+            int roomCellY = Mathf.RoundToInt(((r.y + r.height * 0.5f) * GridSpec.Cell) / GridSpec.Cell - 0.5f);
+
+            for (int layer = 0; layer < GridSpec.LayerCount; layer++)
+            {
+                float fy = GridSpec.FloorY(layer);
+                string tag = "PartDoor_" + GridSpec.DistrictNames[d] + "_L" + layer;
+
+                GameObject go = new GameObject(tag);
+                go.transform.SetParent(p, false);
+                go.transform.localPosition = new Vector3(gx, fy, zc);
+
+                MazeDoor door = go.AddComponent<MazeDoor>();
+                door.cellX = Mathf.RoundToInt(gx / GridSpec.Cell - 0.5f);
+                door.cellY = Mathf.RoundToInt(zc / GridSpec.Cell - 0.5f);
+                door.corridorX = 0;
+                door.corridorY = 0;
+                door.roomX = roomCellX;
+                door.roomY = roomCellY;
+                door.corridorDir = Vector3.forward;
+                door.doorWidth = 1.88f;
+                door.doorHeight = 2.05f;
+                door.startOpen = true;
+                door.BuildDoorGeometry(_door, _trim, null, false);
+                EditorUtility.SetDirty(door);
+                n++;
+            }
+        }
+        return n;
     }
 
     // ---------- 房间内隔断 ----------
