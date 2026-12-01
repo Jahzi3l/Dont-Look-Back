@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 /// <summary>
 /// 程序化压迫音：心跳、追猎者脚步、低频 drone、玩家脚步。
@@ -39,6 +39,13 @@ public class MazeAudio : MonoBehaviour
         MazeAudio a = go.AddComponent<MazeAudio>();
         a.game = g;
         return a;
+    }
+
+    /// <summary>门被撞/被楔住时的一记闷响（2D，调用方负责距离判断）。</summary>
+    public void PlayDoorThump(float volume)
+    {
+        if (beatSrc == null || thumpClip == null) return;
+        beatSrc.PlayOneShot(thumpClip, Mathf.Clamp01(volume));
     }
 
     public void Bind(Transform player, MazeChaser ch)

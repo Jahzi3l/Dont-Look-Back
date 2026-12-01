@@ -155,6 +155,8 @@ public float spawnMaxFrac = 0.85f;
     private int exitWallX;
     private int exitWallY;
     private string exitGateLabel = "安全出口";
+    private bool wasCrouching;
+    private bool crouchHintShown;
 
     // ===== 出口：三扇实体安全出口，每局随机启用一扇 =====
     struct ExitGateDef
@@ -357,6 +359,8 @@ void StartNewGame()
         miniLayer = -1;
         bigLayer = -1;
         showBigMap = false;
+        wasCrouching = false;
+        crouchHintShown = false;
 
         ResetDoors();
         Vector3 spawn = startPos;
@@ -432,6 +436,8 @@ void StartNewGame()
         if (player == null) return 0f;
         if (exitDistField == null) return Vector3.Distance(player.transform.position, exitPos);
         Vector3 p = player.transform.position;
+        // 出口距离场只按出口所在层（F1）的 x/z 建；站在正下方 B1 同格不能算“附近”。
+        if (Mathf.Abs(p.y - exitPos.y) > 2.0f) return 999f;
         int px = Mathf.Clamp(Mathf.RoundToInt((p.x - cell * 0.5f) / cell), 0, gridW - 1);
         int py = Mathf.Clamp(Mathf.RoundToInt((p.z - cell * 0.5f) / cell), 0, gridH - 1);
         int d = exitDistField[px, py];
@@ -1817,6 +1823,14 @@ Vector3 PickSpawnCell()
                 float dz = ch.transform.position.z - d.transform.position.z;
                 if (dx * dx + dz * dz > 2.2f * 2.2f) continue;
                 if (d.OpenForChaser(ch.transform.position)) ch.DoorBash(0.32f);
+                else if (d.IsJammed && d.TryBlockedFeedback())
+                {
+                    ch.DoorBash(0.2f);
+                    if (mazeAudio != null) mazeAudio.PlayDoorThump(0.55f);
+                    ShowSkillToast("门楔顶住了它", 1.1f);
+                    if (player != null && (player.transform.position - d.transform.position).sqrMagnitude < 144f)
+                        player.TriggerShake(0.16f, 0.10f);
+                }
             }
         }
 
@@ -2073,6 +2087,22 @@ Vector3 PickSpawnCell()
         }
     }
 
+    bool NearDoor(Vector3 p, float radius)
+    {
+        float r2 = radius * radius;
+        for (int i = 0; i < MazeDoor.All.Count; i++)
+        {
+            MazeDoor d = MazeDoor.All[i];
+            if (d == null) continue;
+            Vector3 dp = d.transform.position;
+            if (Mathf.Abs(dp.y - p.y) > 2.2f) continue;
+            float dx = dp.x - p.x;
+            float dz = dp.z - p.z;
+            if (dx * dx + dz * dz < r2) return true;
+        }
+        return false;
+    }
+
     void BuildGenerator()
     {
         if (generatorRoot != null) { Destroy(generatorRoot.gameObject); generatorRoot = null; }
@@ -2094,6 +2124,7 @@ Vector3 PickSpawnCell()
             for (int k = 0; k < traps.Count; k++)
                 if (traps[k] != null && Vector3.Distance(p, traps[k].Pos) < 8f) { nearTrap = true; break; }
             if (nearTrap) continue;
+            if (NearDoor(p, 6f)) continue;
 
             int openN = 0;
             if (open[x + 1, y]) openN++;
@@ -2111,6 +2142,7 @@ Vector3 PickSpawnCell()
                 int y = Random.Range(3, gridH - 3);
                 if (!open[x, y]) continue;
                 if (Vector3.Distance(MazeChaser.CellCenter(GenLayer, x, y), spawnEye) < 30f) continue;
+                if (NearDoor(MazeChaser.CellCenter(GenLayer, x, y), 6f)) continue;
                 bestX = x; bestY = y;
             }
         }
@@ -2286,6 +2318,7 @@ Vector3 PickSpawnCell()
                 if (Vector3.Distance(p, spawn) < 15f) continue;
                 if (Vector3.Distance(p, exitPos) < 10f) continue;
                 if (Vector3.Distance(p, generatorPos) < 10f) continue;
+                if (NearDoor(p, 5f)) continue;
 
                 bool close = false;
                 for (int k = 0; k < fuels.Count; k++)
@@ -2311,6 +2344,7 @@ Vector3 PickSpawnCell()
                     int y = Random.Range(3, gridH - 3);
                     if (!MazeChaser.IsOpenCell(layer, x, y)) continue;
                     if (MazeChaser.DistanceSteps(layer, x, y) < 0) continue;
+                    if (NearDoor(MazeChaser.CellCenter(layer, x, y), 5f)) continue;
                     bestX = x; bestY = y; bestLayer = layer;
                 }
             }
@@ -3521,6 +3555,15 @@ Vector3 PickSpawnCell()
         if (Input.GetKeyDown(KeyCode.R)) TryUseSkill(3);
 
         UpdateDoors();
+        if (player != null && player.IsCrouching != wasCrouching)
+        {
+            wasCrouching = player.IsCrouching;
+            if (wasCrouching && !crouchHintShown)
+            {
+                crouchHintShown = true;
+                ShowSkillToast("C 键蹲下 · 脚步更轻，移动更慢", 1.6f);
+            }
+        }
         UpdateTraps();
         UpdateHazards();
         UpdateItems(Time.deltaTime);
@@ -4324,6 +4367,7 @@ Vector3 PickSpawnCell()
             sRatio = Mathf.Clamp01(player.CurrentStamina / player.staminaMax);
             if (player.IsFatigued) { sColor = new Color(1f, 0.4f, 0.34f); sState = "疲劳"; }
             else if (player.IsSprinting) { sColor = new Color(1f, 0.7f, 0.24f); sState = "冲刺"; }
+            else if (player.IsCrouching) { sColor = new Color(0.62f, 0.88f, 1f); sState = "蹲行"; }
             if (!player.IsFatigued && sRatio < 0.3f) sColor = new Color(1f, 0.55f, 0.3f);
         }
         HudBar(stamina, sRatio, sColor);

@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -43,12 +43,24 @@ public class MazeDoor : MonoBehaviour
     float open01;
     float chaserCooldown;
     float jammedUntil;
+    Transform wedgeProp;
+    float blockedFeedbackCd;
+    static Material wedgeMat;
 
     public bool IsOpenTarget { get { return targetOpen; } }
 
     /// <summary>被门楔卡住：玩家和追猎者都开不了，时间到了自动恢复。</summary>
     public bool IsJammed { get { return Time.time < jammedUntil; } }
     public float JamLeft { get { return Mathf.Max(0f, jammedUntil - Time.time); } }
+
+    /// <summary>追猎者撞楔死的门：每 0.9 秒只给一次“撞不动”的反馈。</summary>
+    public bool TryBlockedFeedback()
+    {
+        if (!IsJammed) return false;
+        if (Time.time < blockedFeedbackCd) return false;
+        blockedFeedbackCd = Time.time + 0.9f;
+        return true;
+    }
 
     /// <summary>门板已经基本合上，玩家挤不过去。</summary>
     public bool IsClosed
@@ -97,6 +109,8 @@ public class MazeDoor : MonoBehaviour
         openSign = 1f;
         chaserCooldown = 0f;
         jammedUntil = 0f;
+        blockedFeedbackCd = 0f;
+        if (wedgeProp != null) wedgeProp.gameObject.SetActive(false);
         ApplyOpen();
     }
 
@@ -106,6 +120,8 @@ public class MazeDoor : MonoBehaviour
         if (seconds <= 0f) return;
         jammedUntil = Mathf.Max(jammedUntil, Time.time + seconds);
         SetOpen(false, false);
+        EnsureWedgeProp();
+        if (wedgeProp != null) wedgeProp.gameObject.SetActive(true);
     }
 
     /// <summary>玩家按 F：开门前按玩家所站的一侧选方向，关门沿原路返回。</summary>
@@ -155,6 +171,9 @@ public class MazeDoor : MonoBehaviour
     {
         if (chaserCooldown > 0f) chaserCooldown -= Time.deltaTime;
 
+        if (wedgeProp != null && wedgeProp.gameObject.activeSelf != IsJammed)
+            wedgeProp.gameObject.SetActive(IsJammed);
+
         float goal = targetOpen ? 1f : 0f;
         if (!Mathf.Approximately(open01, goal))
         {
@@ -177,6 +196,32 @@ public class MazeDoor : MonoBehaviour
         {
             panelCollider.enabled = open01 < 0.86f;
         }
+    }
+
+    /// <summary>门楔的可见物：门洞两侧各一块斜木，卡住时出现，时间到自动收起。</summary>
+    void EnsureWedgeProp()
+    {
+        if (wedgeProp != null) return;
+        GameObject root = new GameObject("WedgeProp");
+        root.transform.SetParent(transform, false);
+        wedgeProp = root.transform;
+
+        Material mat = WedgeMaterial();
+        for (int side = -1; side <= 1; side += 2)
+        {
+            GameObject wood = CreateBox(wedgeProp, side < 0 ? "Wedge_Corridor" : "Wedge_Room",
+                new Vector3(0.15f * side, 0.09f, 0f), new Vector3(0.15f, 0.22f, 0.34f), mat);
+            wood.transform.localRotation = Quaternion.Euler(0f, 0f, side < 0 ? 38f : -38f);
+            Collider c = wood.GetComponent<Collider>();
+            if (c != null) Destroy(c);   // 只是提示物，不能挡路
+        }
+        wedgeProp.gameObject.SetActive(false);
+    }
+
+    static Material WedgeMaterial()
+    {
+        if (wedgeMat == null) wedgeMat = MakeRuntimeMaterial(new Color(0.46f, 0.31f, 0.16f), 0f, 0.22f);
+        return wedgeMat;
     }
 
     // =====================================================================

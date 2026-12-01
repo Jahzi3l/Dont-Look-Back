@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -19,6 +19,7 @@ public class MazeChaser : MonoBehaviour
     public float rememberSeconds = 4.5f;
     public float hearSprintRadius = 18f;
     public float hearWalkRadius = 8f;
+    public float hearCrouchRadius = 3.5f;
     /// <summary>时间加压倍率，由 GameManager 每帧写入。</summary>
     public float SpeedScale = 1f;
     public bool SeesPlayer { get; private set; }
@@ -934,7 +935,8 @@ public class MazeChaser : MonoBehaviour
         MazePlayerController pc = target.GetComponent<MazePlayerController>();
         if (pc != null && pc.IsSilent) return false;
         bool sprint = pc != null && pc.IsSprinting;
-        float radius = sprint ? hearSprintRadius : hearWalkRadius;
+        bool crouch = pc != null && pc.IsCrouching;
+        float radius = sprint ? hearSprintRadius : (crouch ? hearCrouchRadius : hearWalkRadius);
         // 跨层不再一刀切静音：隔一层楼板/楼板洞仍听得到，但半径打七折。
         int myLayer = LayerOf(transform.position.y);
         int tgLayer = LayerOf(target.position.y);

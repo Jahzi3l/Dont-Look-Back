@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 [RequireComponent(typeof(CharacterController))]
 public class MazePlayerController : MonoBehaviour
@@ -13,6 +13,14 @@ public class MazePlayerController : MonoBehaviour
     [Tooltip("初始机位（相对角色），只用来决定镜头距离和初始俯角；运行时镜头由鼠标绕角色旋转。")]
     public Vector3 cameraOffset = new Vector3(0f, 0.75f, -3.5f);
     public bool controllable = true;
+
+    [Header("蹲下")]
+    [Tooltip("蹲行速度")]
+    public float crouchSpeed = 2.6f;
+    [Tooltip("蹲下时镜头枢轴高度（站直为 1.45m）")]
+    public float crouchPivotHeight = 1.02f;
+    [Tooltip("蹲下时体力恢复倍率")]
+    public float crouchRegenMul = 1.35f;
 
     [Header("鼠标视角")]
     [Tooltip("鼠标横向灵敏度，约等于 0.01 度/像素 × 该值（默认 2.6 ≈ 0.26 度/像素）")]
@@ -44,6 +52,11 @@ public class MazePlayerController : MonoBehaviour
     public bool IsSilent { get { return silenceTimer > 0f; } }
     public float SilenceLeft { get { return Mathf.Max(0f, silenceTimer); } }
 
+    /// <summary>按 C 切换的蹲行状态。</summary>
+    public bool IsCrouching { get; private set; }
+    /// <summary>蹲下姿态平滑量：0 = 站直，1 = 完全蹲下（镜头与外观用）。</summary>
+    public float CrouchK { get; private set; }
+
     // ---------- 陷阱交互 ----------
     /// <summary>正在长按激活陷阱（视觉层用来切俯身操作姿态）。</summary>
     public bool IsTrapInteracting { get; private set; }
@@ -62,6 +75,7 @@ public class MazePlayerController : MonoBehaviour
     private float trapInteractTarget;
     private float trapSnapTimer;
     private float trapSnap01;
+    private bool crouchToggle;
     private const float trapSnapDuration = 0.42f;
     private Vector3 startPosition;
     private Quaternion startRotation;
@@ -118,6 +132,11 @@ public class MazePlayerController : MonoBehaviour
         if (cursorLocked) ReadMouseLook();
         FaceLookDirection();
 
+        // 蹲下：C 切换。做成切换而不是按住 Ctrl，避免在编辑器里触发 Unity 快捷键。
+        if (Input.GetKeyDown(KeyCode.C)) crouchToggle = !crouchToggle;
+        IsCrouching = crouchToggle;
+        CrouchK = Mathf.MoveTowards(CrouchK, IsCrouching ? 1f : 0f, Time.deltaTime * 7f);
+
         // 陷阱交互姿态：俯身是慢的，直起来快一点；激活瞬间补一个短脉冲
         TrapInteractK = Mathf.MoveTowards(TrapInteractK, trapInteractTarget,
             Time.deltaTime * (trapInteractTarget > TrapInteractK ? 3.0f : 5.0f));
@@ -148,7 +167,7 @@ public class MazePlayerController : MonoBehaviour
         if (move.sqrMagnitude > 1f) move.Normalize();
 
         bool moving = move.sqrMagnitude > 0.001f;
-        bool wantSprint = moving && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
+        bool wantSprint = moving && !IsCrouching && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
         // 蹲在陷阱边操作时不再冲刺，避免滑步冲刺的怪姿态
         if (IsTrapInteracting) wantSprint = false;
 
@@ -180,10 +199,14 @@ public class MazePlayerController : MonoBehaviour
             IsSprinting = false;
             if (regenTimer > 0f) regenTimer -= Time.deltaTime;
             else if (CurrentStamina < staminaMax)
-                CurrentStamina = Mathf.Min(staminaMax, CurrentStamina + staminaRegen * Time.deltaTime);
+            {
+                float regen = staminaRegen * Mathf.Lerp(1f, crouchRegenMul, CrouchK);
+                CurrentStamina = Mathf.Min(staminaMax, CurrentStamina + regen * Time.deltaTime);
+            }
         }
 
-        float speed = IsSprinting ? sprintSpeed : (IsFatigued ? fatigueSpeed : moveSpeed);
+        float speed = IsSprinting ? sprintSpeed
+            : (IsCrouching ? crouchSpeed : (IsFatigued ? fatigueSpeed : moveSpeed));
         // 蹲着操作陷阱时挪不快：要像在拧机关，而不是蹲着滑步
         speed *= Mathf.Lerp(1f, 0.32f, TrapInteractK);
         speed *= boostMul;
@@ -339,6 +362,9 @@ public class MazePlayerController : MonoBehaviour
         regenTimer = 0f;
         staminaLockTimer = 0f;
         silenceTimer = 0f;
+        crouchToggle = false;
+        IsCrouching = false;
+        CrouchK = 0f;
         trapInteractTarget = 0f;
         TrapInteractK = 0f;
         IsTrapInteracting = false;
@@ -363,7 +389,8 @@ public class MazePlayerController : MonoBehaviour
         if (viewCamera == null) return;
 
         // 背后跟随：枢轴放在胸口高度，镜头绕它转，不再从头顶俯视。
-        Vector3 targetPivot = transform.position + Vector3.up * 1.45f;
+        float pivotHeight = Mathf.Lerp(1.45f, crouchPivotHeight, CrouchK);
+        Vector3 targetPivot = transform.position + Vector3.up * pivotHeight;
         if (!camPivotValid)
         {
             camPivot = targetPivot;
