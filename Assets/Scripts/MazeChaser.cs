@@ -108,12 +108,18 @@ public class MazeChaser : MonoBehaviour
         // 中庭主梯下行：F1 平台 -> B1 大厅
         new StairLink { la = LayerF1, lb = LayerB1, ax = 20, ay = 20, bx = 20, by = 16,
             path = new[] { new Vector3(41f, GroundY, 41f), new Vector3(41f, LowerY, 32.4f) } },
-        // 西北边缘梯：F1 房间 -> F2 房间
-        new StairLink { la = LayerF1, lb = LayerF2, ax = 2, ay = 4, bx = 2, by = 1,
-            path = new[] { new Vector3(5f, GroundY, 9f), new Vector3(5f, UpperY, 3.4f) } },
-        // 东南边缘梯：梯顶在 z70，F2 落脚格改到 z69，避免踩进新开的井洞
-        new StairLink { la = LayerF1, lb = LayerF2, ax = 38, ay = 38, bx = 38, by = 34,
-            path = new[] { new Vector3(77f, GroundY, 77f), new Vector3(77f, UpperY, 70.2f) } },
+        // 西北双跑楼梯：F1 北口 z7 -> F2 南口 z14
+        new StairLink { la = LayerF1, lb = LayerF2, ax = 2, ay = 3, bx = 2, by = 7,
+            path = new[] { new Vector3(5f, GroundY, 6.6f), new Vector3(5f, UpperY, 14.6f) } },
+        // 东南双跑楼梯：F1 南口 z77 -> F2 北口 z71
+        new StairLink { la = LayerF1, lb = LayerF2, ax = 38, ay = 38, bx = 38, by = 35,
+            path = new[] { new Vector3(77f, GroundY, 77.4f), new Vector3(77f, UpperY, 70.6f) } },
+        // 西北下行梯：F1 x8 口 -> B1 x14 脚
+        new StairLink { la = LayerF1, lb = LayerB1, ax = 4, ay = 7, bx = 7, by = 7,
+            path = new[] { new Vector3(7.6f, GroundY, 15f), new Vector3(14.6f, LowerY, 15f) } },
+        // 东南下行梯：F1 x73 口 -> B1 x67 脚
+        new StairLink { la = LayerF1, lb = LayerB1, ax = 36, ay = 37, bx = 33, by = 37,
+            path = new[] { new Vector3(73.4f, GroundY, 75f), new Vector3(66.6f, LowerY, 75f) } },
     };
 
     static int TotalNodes { get { return LinkNodeBase + Links.Length * 3; } }
@@ -258,6 +264,14 @@ public class MazeChaser : MonoBehaviour
     public static bool[,] OpenGrid
     {
         get { EnsureGrid(); return openByLayer[LayerF1]; }
+    }
+
+    /// <summary>指定层的静态可走格表（发电机等按层生成时用）。</summary>
+    public static bool[,] OpenGridAt(int layer)
+    {
+        EnsureGrid();
+        int L = Mathf.Clamp(layer, 0, openByLayer.Length - 1);
+        return openByLayer[L];
     }
 
     /// <summary>某层 (x,y) 是否可走（带边界检查）。</summary>

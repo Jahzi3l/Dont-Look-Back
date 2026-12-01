@@ -2,15 +2,15 @@ using UnityEngine;
 
 /// <summary>
 /// 手电：V 开关，电量随时间消耗；按 1 强光爆闪（不再需要道具，消耗电量）。
-/// 满电 100、开局 65、每秒 0.4；开灯 16m / 强度 4.2 / 锥角 58°，关灯 4m 微光；
-/// 低于 20% 闪烁，低于 5% 自动熄灭；拾取电池 +30%。
+/// 满电 100、开局 100、每秒 0.25；开灯 16m / 强度 4.2 / 锥角 58°，关灯 4m 微光；
+/// 低于 20% 闪烁，低于 5% 自动熄灭；拾取电池 +35%。
 /// 爆闪：25 电、3 秒冷却、10 米内定身 3 秒。
 /// </summary>
 public class MazeFlashlight : MonoBehaviour
 {
     public float maxCharge = 100f;
-    public float startCharge = 65f;
-    public float drainPerSecond = 0.4f;
+    public float startCharge = 100f;
+    public float drainPerSecond = 0.25f;
     public float rangeOn = 16f;
     public float rangeOff = 4f;
     public float lowThreshold = 20f;

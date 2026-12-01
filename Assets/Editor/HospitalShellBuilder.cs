@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -21,7 +21,7 @@ public static class HospitalShellBuilder
     const float EdgeTread = 0.3f;
     const float Riser = GridSpec.FloorH / GridSpec.StairRisers;
 
-    static Material _wall, _floor, _ceil, _trim, _door, _concrete;
+    static Material _wall, _floor, _ceil, _trim, _door, _concrete, _step, _nosing;
 
     [MenuItem(MenuPath, false, 0)]
     public static void Build()
@@ -99,6 +99,9 @@ public static class HospitalShellBuilder
         _floor = HospitalMaterials.Floor();
         _ceil = HospitalMaterials.Ceil();
         _trim = HospitalMaterials.Trim();
+        // 双跑楼梯：踏面浅灰水磨石、防滑条深色钢。
+        _step = HospitalMaterials.Floor();
+        _nosing = HospitalMaterials.Steel();
         _door = HospitalMaterials.Door();
         _concrete = HospitalMaterials.Concrete();
     }
@@ -115,8 +118,8 @@ public static class HospitalShellBuilder
         n += SlabBox(p, "B1_Core", a, b, a, b, -4.5f, -4.25f, _concrete, 0f);
         n += SlabBox(p, "B1_Floor", a, b, a, b, -4.25f, -4.2f, _floor, FloorTilesPerMeter);
 
-        // F1：中庭挑空 32..50，主梯平台与桥作为岛板保留
-        Rect[] f1Holes = { GridSpec.AtriumVoid };
+        // F1：中庭挑空 32..50，主梯平台与桥作为岛板保留；两个边梯的下行井也要挖开
+        Rect[] f1Holes = { GridSpec.AtriumVoid, GridSpec.EdgeStairWellNWDown, GridSpec.EdgeStairWellSEDown };
         Rect[] islands = { GridSpec.MainLanding, GridSpec.MainBridge };
         n += SlabLayer(p, "F1_Core", -0.3f, -0.05f, _concrete, 0f, f1Holes, islands);
         n += SlabLayer(p, "F1_Floor", -0.05f, 0f, _floor, FloorTilesPerMeter, f1Holes, islands);
@@ -127,8 +130,15 @@ public static class HospitalShellBuilder
             GridSpec.AtriumVoid, notch,
             GridSpec.EdgeStairWellNW, GridSpec.EdgeStairWellSE
         };
-        n += SlabLayer(p, "F1_Ceiling", 3.87f, 3.9f, _ceil, CeilTilesPerMeter, upperHoles, null);
-        n += SlabLayer(p, "F2_Core", 3.9f, 4.15f, _concrete, 0f, upperHoles, null);
+        // 双跑 A 跑顶上要给头留 2.0m 净空：F1 吊顶和 F2 结构板多挖两块，F2 地面保持原洞位。
+        Rect[] headHoles =
+        {
+            GridSpec.AtriumVoid, notch,
+            GridSpec.EdgeStairWellNW, GridSpec.EdgeStairWellSE,
+            GridSpec.EdgeStairWellNWHead, GridSpec.EdgeStairWellSEHead
+        };
+        n += SlabLayer(p, "F1_Ceiling", 3.87f, 3.9f, _ceil, CeilTilesPerMeter, headHoles, null);
+        n += SlabLayer(p, "F2_Core", 3.9f, 4.15f, _concrete, 0f, headHoles, null);
         n += SlabLayer(p, "F2_Floor", 4.15f, 4.2f, _floor, FloorTilesPerMeter, upperHoles, null);
 
         n += SlabBox(p, "F2_Ceiling", a, b, a, b, 8.07f, 8.1f, _ceil, CeilTilesPerMeter);
@@ -271,9 +281,67 @@ public static class HospitalShellBuilder
     {
         int n = 0;
         n += BuildMainStair(p);
-        n += BuildEdgeStair(p, "NW", 4f, 6f, 10f, 4f, 6f, true);
-        n += BuildEdgeStair(p, "SE", 76f, 78f, 76f, 70f, 76f, false);
+
+        // 双跑折返楼梯（现实楼梯间）：A 跑 → 休息平台 → B 跑，每跑 10 级。
+        n += BuildDoubleRunNW(p);
+        n += BuildDoubleRunSE(p);
+
+        // 下行梯：与双跑并排，入口都在 F1 地面。
+        // NW：x8(F1) → x14(B1)，z14..16；SE：x73(F1) → x67(B1)，z74..76。
+        n += BuildEdgeDownStairX(p, "NWDown", 8f, 14f, 14f, 16f, 16f);
+        n += BuildEdgeDownStairX(p, "SEDown", 73f, 67f, 74f, 76f, 76f);
+
+        n += BuildStairSigns(p);
         return n;
+    }
+
+    // 梯口地面标识 + 门槛线（资源图 Assets/Resources/StairSign/StairSign.png）
+    static int BuildStairSigns(Transform p)
+    {
+        int n = 0;
+        Texture2D tex = Resources.Load<Texture2D>("StairSign/StairSign");
+        Material mat = null;
+        if (tex != null)
+        {
+            Shader sh = Shader.Find("Unlit/Texture");
+            if (sh == null) sh = Shader.Find("Legacy Shaders/Diffuse");
+            mat = new Material(sh);
+            mat.mainTexture = tex;
+        }
+        n += StairSignQuad(p, "Sign_NW_F1", 6f, 6.25f, 0.012f, 0f, mat);
+        n += StairSignQuad(p, "Sign_NW_F2", 6f, 14.62f, 4.212f, 0f, mat);
+        n += StairSignQuad(p, "Sign_SE_F1", 76f, 77.40f, 0.012f, 0f, mat);
+        n += StairSignQuad(p, "Sign_SE_F2", 75f, 69.40f, 4.212f, 180f, mat);
+        n += StairSignQuad(p, "Sign_NW_B1", 15.7f, 15f, -4.188f, 90f, mat);
+        n += StairSignQuad(p, "Sign_SE_B1", 66.3f, 75f, -4.188f, -90f, mat);
+        n += Box(p, "Threshold_NW_F1", 4f, 8f, 6.78f, 6.92f, 0f, 0.012f, _nosing);
+        n += Box(p, "Threshold_SE_F1", 73f, 77f, 77.28f, 77.42f, 0f, 0.012f, _nosing);
+        return n;
+    }
+
+    static int StairSignQuad(Transform p, string name, float x, float z, float y, float yawDeg, Material mat)
+    {
+        // 自建平铺网格：UV 的 +U 对应局部右方向，+V 对应字头方向，与 yaw 一一对应，不依赖 Quad 默认朝向。
+        float w = 1.6f, d = 0.8f;
+        float rad = yawDeg * Mathf.Deg2Rad;
+        float cx = Mathf.Cos(rad), sx = Mathf.Sin(rad);
+        Vector3 u = new Vector3(cx, 0f, -sx) * (w * 0.5f);
+        Vector3 v = new Vector3(sx, 0f, cx) * (d * 0.5f);
+        Vector3 o = new Vector3(x, y, z);
+        Mesh mesh = new Mesh();
+        mesh.vertices = new Vector3[] { o - u - v, o + u - v, o + u + v, o - u + v };
+        mesh.uv = new Vector2[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f) };
+        mesh.triangles = new int[] { 0, 2, 1, 0, 3, 2 };
+        mesh.RecalculateNormals();
+        GameObject q = new GameObject(name);
+        q.transform.SetParent(p, false);
+        MeshFilter mf = q.AddComponent<MeshFilter>();
+        mf.sharedMesh = mesh;
+        MeshRenderer mr = q.AddComponent<MeshRenderer>();
+        if (mat != null) mr.sharedMaterial = mat;
+        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        mr.receiveShadows = false;
+        return 1;
     }
 
     static int BuildMainStair(Transform p)
@@ -311,6 +379,78 @@ public static class HospitalShellBuilder
         return n;
     }
 
+    // ---------- 双跑折返楼梯 ----------
+    // 每跑 10 级：rise 0.21、run 0.30；两跑 + 平台共升 4.2m（20 级）。
+    // NW：A 跑 x4..5.9 从 z7 往南升到 z10（2.1m）；平台 x4..8 / z10..11；B 跑 x6.1..8 从 z11 往南升到 z14（4.2m）。
+    //     F1 入口在 z7 北侧，F2 出口在 z14 南侧；F2 楼板洞 x4..8 / z10..14。
+    // SE：A 跑 x75.1..77 从 z77 往北升到 z74（2.1m）；平台 x73..77 / z73..74；B 跑 x73..74.9 从 z74 往北升到 z71（4.2m）。
+    //     F1 入口在 z77 南侧，F2 出口在 z71 北侧；F2 楼板洞 x73..77 / z70..74。
+    static int BuildDoubleRunNW(Transform p)
+    {
+        int n = 0;
+        const float x0 = 4f, x1 = 8f, xaL = 5.9f, xbR = 6.1f;
+        const float zLow = 7f, zMid = 10f, zPlat = 11f, zHigh = 14f;
+        const float rise = 0.21f, run = 0.30f;
+
+        for (int i = 0; i < 10; i++)
+        {
+            float zA = zLow + i * run, zB = zA + run;
+            float top = (i + 1) * rise;
+            n += Box(p, "NW_A_Step_" + i, x0, xaL, zA, zB, 0f, top, _step);
+            n += Box(p, "NW_A_Nose_" + i, x0, xaL, zB - 0.05f, zB, top, top + 0.004f, _nosing);
+        }
+        n += Box(p, "NW_Platform", x0, x1, zMid, zPlat, 0f, 2.1f, _step);
+        n += Box(p, "NW_Platform_Nose", x0, x1, zMid - 0.05f, zMid, 2.1f, 2.1f + 0.004f, _nosing);
+
+        for (int i = 0; i < 10; i++)
+        {
+            float zA = zPlat + i * run, zB = zA + run;
+            float top = 2.1f + (i + 1) * rise;
+            n += Box(p, "NW_B_Step_" + i, xbR, x1, zA, zB, 1.9f, top, _step);
+            n += Box(p, "NW_B_Nose_" + i, xbR, x1, zB - 0.05f, zB, top, top + 0.004f, _nosing);
+        }
+
+        n += SlopedRail(p, "NW_A_Rail_E", xaL, zLow, zMid, 0f, 2.1f);
+        n += SlopedRail(p, "NW_B_Rail_W", xbR, zPlat, zHigh, 2.1f, 4.2f);
+        n += Box(p, "NW_Plat_Rail_W", x0 - 0.04f, x0 + 0.04f, zMid, zPlat, 2.1f, 3.2f, _trim);
+        n += Box(p, "NW_Plat_Rail_E", x1 - 0.04f, x1 + 0.04f, zMid, zPlat, 2.1f, 3.2f, _trim);
+        return n;
+    }
+
+    static int BuildDoubleRunSE(Transform p)
+    {
+        int n = 0;
+        const float x0 = 73f, x1 = 77f, xaR = 75.1f, xbL = 74.9f;
+        const float zLow = 77f, zMid = 74f, zPlat = 73f, zHigh = 71f;
+        const float rise = 0.21f, run = 0.30f;
+
+        // A 跑（东侧），从 z77 往北升到 z74。
+        for (int i = 0; i < 10; i++)
+        {
+            float zA = zLow - i * run, zB = zA - run;
+            float top = (i + 1) * rise;
+            n += Box(p, "SE_A_Step_" + i, xaR, x1, zB, zA, 0f, top, _step);
+            n += Box(p, "SE_A_Nose_" + i, xaR, x1, zB, zB + 0.05f, top, top + 0.004f, _nosing);
+        }
+        n += Box(p, "SE_Platform", x0, x1, zPlat, zMid, 0f, 2.1f, _step);
+        n += Box(p, "SE_Platform_Nose", x0, x1, zPlat, zPlat + 0.05f, 2.1f, 2.1f + 0.004f, _nosing);
+
+        // B 跑（西侧），从 z73（平台北缘）往北升到 z70。
+        for (int i = 0; i < 10; i++)
+        {
+            float zA = zPlat - i * run, zB = zA - run;
+            float top = 2.1f + (i + 1) * rise;
+            n += Box(p, "SE_B_Step_" + i, x0, xbL, zB, zA, 1.9f, top, _step);
+            n += Box(p, "SE_B_Nose_" + i, x0, xbL, zB, zB + 0.05f, top, top + 0.004f, _nosing);
+        }
+
+        n += SlopedRail(p, "SE_A_Rail_W", xaR, zLow, zMid, 0f, 2.1f);
+        n += SlopedRail(p, "SE_B_Rail_E", xbL, zPlat, zHigh, 2.1f, 4.2f);
+        n += Box(p, "SE_Plat_Rail_W", x0 - 0.04f, x0 + 0.04f, zPlat, zMid, 2.1f, 3.2f, _trim);
+        n += Box(p, "SE_Plat_Rail_E", x1 - 0.04f, x1 + 0.04f, zPlat, zMid, 2.1f, 3.2f, _trim);
+        return n;
+    }
+
     static int BuildEdgeStair(Transform p, string name, float x0, float x1, float zBottom, float zTop, float railX, bool railGapAtTop)
     {
         int n = 0;
@@ -334,6 +474,63 @@ public static class HospitalShellBuilder
         float y0 = Mathf.Lerp(0f, GridSpec.FloorH, t0);
         float y1 = Mathf.Lerp(0f, GridSpec.FloorH, t1);
         n += SlopedRail(p, name + "_Rail", railX, railStart, railEnd, y0, y1);
+        return n;
+    }
+
+    /// <summary>边梯下行（沿 z 降）：zStart 端与 F1 地面平，zEnd 端接 B1。20 级，实心踏步堆在 B1 地面上。</summary>
+    static int BuildEdgeDownStairZ(Transform p, string name, float x0, float x1, float zStart, float zEnd, float railX)
+    {
+        int n = 0;
+        float dir = Mathf.Sign(zEnd - zStart);
+        for (int i = 0; i < 20; i++)
+        {
+            float zA = zStart + dir * i * EdgeTread;
+            float zB = zA + dir * EdgeTread;
+            n += Box(p, name + "_Step_" + i, x0, x1,
+                Mathf.Min(zA, zB), Mathf.Max(zA, zB), -GridSpec.FloorH, -(i + 1) * Riser, _concrete);
+        }
+        n += SlopedRail(p, name + "_Rail", railX, zStart, zEnd, 0f, -GridSpec.FloorH);
+        return n;
+    }
+
+    /// <summary>边梯下行（沿 x 降）：xStart 端与 F1 地面平，xEnd 端接 B1。20 级。</summary>
+    static int BuildEdgeDownStairX(Transform p, string name, float xStart, float xEnd, float z0, float z1, float railZ)
+    {
+        int n = 0;
+        float dir = Mathf.Sign(xEnd - xStart);
+        for (int i = 0; i < 20; i++)
+        {
+            float xA = xStart + dir * i * EdgeTread;
+            float xB = xA + dir * EdgeTread;
+            n += Box(p, name + "_Step_" + i,
+                Mathf.Min(xA, xB), Mathf.Max(xA, xB), z0, z1, -GridSpec.FloorH, -(i + 1) * Riser, _concrete);
+        }
+        n += SlopedRailX(p, name + "_Rail", railZ, xStart, xEnd, 0f, -GridSpec.FloorH);
+        return n;
+    }
+
+    /// <summary>沿 x 方向倾斜的栏杆（SlopedRail 的横向版，z 固定）。</summary>
+    static int SlopedRailX(Transform p, string name, float z, float x0, float x1, float y0, float y1)
+    {
+        int n = 0;
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        float len = Mathf.Sqrt(dx * dx + dy * dy);
+        float ang = Mathf.Atan2(dy, dx) * Mathf.Rad2Deg;
+
+        GameObject rail = MakeBox(p, name, 0f, len, z - 0.04f, z + 0.04f, 0f, 0.08f, _trim);
+        rail.transform.localPosition = new Vector3((x0 + x1) * 0.5f, (y0 + y1) * 0.5f + 1.05f, z);
+        rail.transform.localScale = new Vector3(len, 0.08f, 0.08f);
+        rail.transform.localRotation = Quaternion.Euler(0f, 0f, ang);
+        n++;
+
+        for (int i = 0; i <= 4; i++)
+        {
+            float t = i / 4f;
+            float x = Mathf.Lerp(x0, x1, t);
+            float y = Mathf.Lerp(y0, y1, t);
+            n += Box(p, name + "_P" + i, x - 0.04f, x + 0.04f, z - 0.04f, z + 0.04f, y, y + 1.1f, _trim);
+        }
         return n;
     }
 
@@ -464,6 +661,8 @@ public static class HospitalShellBuilder
             float z0 = (r.yMin + 1) * GridSpec.Cell;
             float z1 = (r.yMax - 1) * GridSpec.Cell;
             float zc = z0 + (z1 - z0) * 0.6f;
+            // NW 边梯下行井在 x6..8 / z10..16，隔断门跟着墙一起让到 z18，别把梯道横着切断
+            if (d == GridSpec.DistrictNW) zc = 18f;
             float gx = x0 + (x1 - x0) * 0.3f;
             int roomCellX = Mathf.RoundToInt(((r.x + r.width * 0.5f) * GridSpec.Cell) / GridSpec.Cell - 0.5f);
             int roomCellY = Mathf.RoundToInt(((r.y + r.height * 0.5f) * GridSpec.Cell) / GridSpec.Cell - 0.5f);
@@ -509,7 +708,9 @@ public static class HospitalShellBuilder
             float x1 = (r.xMax - 1) * GridSpec.Cell;
             float z0 = (r.yMin + 1) * GridSpec.Cell;
             float z1 = (r.yMax - 1) * GridSpec.Cell;
+            // NW 边梯下行井在 x6..8 / z10..16，横向隔断从 z14.8 让到 z18，别把梯道横着切断
             float zc = z0 + (z1 - z0) * 0.6f;
+            if (d == GridSpec.DistrictNW) zc = 18f;
             float gx = x0 + (x1 - x0) * 0.3f;
 
             for (int layer = 0; layer < GridSpec.LayerCount; layer++)
@@ -517,8 +718,8 @@ public static class HospitalShellBuilder
                 float fy = GridSpec.FloorY(layer);
                 string tag = "Part_" + GridSpec.DistrictNames[d] + "_L" + layer;
                 n += Box(p, tag + "_A", x0, gx - 1f, zc - 0.1f, zc + 0.1f, fy, fy + GridSpec.NetH, _wall);
-                // SE 边梯在 x76..78 穿过 z70.8 的隔断：F1/F2 给梯口留 2m，B1 保持原墙
-                float bx1 = (d == GridSpec.DistrictSE && layer != GridSpec.LayerB1) ? 76f : x1;
+                // SE 双跑楼梯占到 x73..77，隔断三个楼层都收到 x73
+                float bx1 = (d == GridSpec.DistrictSE) ? 73f : x1;
                 if (bx1 > gx + 1.01f)
                     n += Box(p, tag + "_B", gx + 1f, bx1, zc - 0.1f, zc + 0.1f, fy, fy + GridSpec.NetH, _wall);
                 n += Box(p, tag + "_Lintel", gx - 1f, gx + 1f, zc - 0.1f, zc + 0.1f, fy + 2.1f, fy + GridSpec.NetH, _wall);

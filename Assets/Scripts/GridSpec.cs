@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 /// <summary>
 /// 41×41 三层废弃医院的唯一几何源。
@@ -168,6 +168,10 @@ public static class GridSpec
         new StairSpec("NW", LayerF1, LayerF2, new Rect(4f, 4f, 6f, 6f), true),
         // 东南角楼梯间：F1 → F2
         new StairSpec("SE", LayerF1, LayerF2, new Rect(72f, 72f, 6f, 6f), true),
+        // 西北角楼梯间下行：F1 → B1（F1 房口在 z16，与上行段同一楼梯间）
+        new StairSpec("NWDown", LayerF1, LayerB1, new Rect(6f, 10f, 2f, 6f), false),
+        // 东南角楼梯间下行：F1 → B1（F1 房口在 x70）
+        new StairSpec("SEDown", LayerF1, LayerB1, new Rect(70f, 76f, 6f, 2f), false),
     };
 
     // 主梯中央平台与停运电梯井（世界坐标）
@@ -178,9 +182,19 @@ public static class GridSpec
     public static readonly Rect MainStairDown = new Rect(39f, 32f, 4f, 7f);
     public static readonly Rect MainBridge = new Rect(44f, 39f, 6f, 4f);
     public static readonly Rect MainNotch = new Rect(39f, 50f, 4f, 2f);
-    public static readonly Rect EdgeStairWellNW = new Rect(4f, 4f, 2f, 6f);
+    public static readonly Rect EdgeStairWellNW = new Rect(4f, 9.4f, 4f, 4.6f);
     // SE 踏步从 z76 升到 z70，井洞必须跟到 z70，否则梯顶 2m 埋在 F2 楼板下
-    public static readonly Rect EdgeStairWellSE = new Rect(76f, 70f, 2f, 8f);
+    public static readonly Rect EdgeStairWellSE = new Rect(73f, 70f, 4f, 4.8f);
+    // 边梯下行井：NW 从 z16 往 z10 降（F1 房口在南端 z16），SE 从 x70 往 x76 降（F1 房口在西端 x70）
+    public static readonly Rect EdgeStairWellNWDown = new Rect(8f, 14f, 6f, 2f);
+    public static readonly Rect EdgeStairWellSEDown = new Rect(67f, 74f, 6f, 2f);
+    // 双跑 A 跑上方净空：只挖 F1 吊顶和 F2 结构板，F2 地面保留（防止 F2 掉洞）。
+    public static readonly Rect EdgeStairWellNWHead = new Rect(4f, 7f, 4f, 3f);
+    public static readonly Rect EdgeStairWellSEHead = new Rect(73f, 74f, 4f, 3f);
+
+    // 地图图标用：双跑梯从 F1 入口到 F2 出口的完整占地（含 A 跑、平台、B 跑）
+    public static readonly Rect StairFootNW = new Rect(4f, 7f, 4f, 7f);
+    public static readonly Rect StairFootSE = new Rect(73f, 70f, 4f, 7f);
     public const float EdgeStairWidth = 1.8f;
     public const int StairRisers = 21;
     public static readonly Rect MainLanding = new Rect(38f, 39f, 6f, 4f);

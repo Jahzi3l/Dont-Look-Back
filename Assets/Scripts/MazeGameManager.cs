@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 public class MazeGameManager : MonoBehaviour
@@ -2077,7 +2077,7 @@ Vector3 PickSpawnCell()
     {
         if (generatorRoot != null) { Destroy(generatorRoot.gameObject); generatorRoot = null; }
 
-        bool[,] open = MazeChaser.OpenGrid;
+        bool[,] open = MazeChaser.OpenGridAt(GenLayer);
         Vector3 spawnEye = player != null ? player.transform.position : new Vector3(gridW * cell * 0.5f, 0f, gridH * cell * 0.5f);
         int bestX = -1, bestY = -1;
         float bestScore = -999f;
@@ -2209,12 +2209,13 @@ Vector3 PickSpawnCell()
         RailSeg(root.transform, metal, "F2_Atrium_E", 50f, 50f, 32f, 50f, 4.2f);
 
         // F2 两个边梯井：封三边，楼梯进出的那一边留空。
-        RailSeg(root.transform, metal, "F2_WellNW_W", 4f, 4f, 4f, 10f, 4.2f);
-        RailSeg(root.transform, metal, "F2_WellNW_E", 6f, 6f, 4f, 10f, 4.2f);
-        RailSeg(root.transform, metal, "F2_WellNW_S", 4f, 6f, 10f, 10f, 4.2f);
-        RailSeg(root.transform, metal, "F2_WellSE_W", 76f, 76f, 70f, 78f, 4.2f);
-        RailSeg(root.transform, metal, "F2_WellSE_E", 78f, 78f, 70f, 78f, 4.2f);
-        RailSeg(root.transform, metal, "F2_WellSE_S", 76f, 78f, 78f, 78f, 4.2f);
+        // 边梯井护栏：NW 井在 x4..6/z10..16（北侧 z10 是梯口，留空）、SE 井在 x76..78/z70..76（北侧 z70 是梯口，留空）
+        // 双跑井口：NW 洞 x4..8 / z10..14，F2 出口在南侧 z14；SE 洞 x73..77 / z70..74，F2 出口在北侧 z70。
+        RailSeg(root.transform, metal, "F2_WellNW_N", 4f, 8f, 10f, 10f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellNW_E", 8f, 8f, 10f, 14f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellSE_S", 73f, 77f, 74f, 74f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellSE_E", 77f, 77f, 70f, 74f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellSE_W", 73f, 73f, 70f, 74f, 4.2f);
 
         Debug.Log("[Rails] 护栏就位 · 中庭挑空 2 层 + 边梯井 2 处");
     }
@@ -3567,7 +3568,7 @@ Vector3 PickSpawnCell()
                     if (pickedName.StartsWith("Battery"))
                     {
                         MazeFlashlight flash = player.GetComponent<MazeFlashlight>();
-                        if (flash != null) flash.AddCharge(30f);
+                        if (flash != null) flash.AddCharge(35f);
                     }
                     abilityCharge01 = Mathf.Min(1f, abilityCharge01 + 1f / Mathf.Max(1, abilityCharges));
                     pickupFlash = 0.8f;
@@ -3957,23 +3958,27 @@ Vector3 PickSpawnCell()
         GUI.color = Color.white;
     }
 
-    // 小地图楼梯标记：主梯宽条、边梯窄框，箭头指向该层的出口端
+    // 小地图楼梯标记：颜色区分主梯/边梯；箭头指向本层这一侧的梯口
     void DrawMiniStairs(Rect inner, int layer)
     {
         Color main = new Color(0.40f, 0.86f, 1f, 0.95f);
         Color edge = new Color(1f, 0.78f, 0.34f, 0.95f);
-        if (layer == MazeChaser.LayerF1 || layer == MazeChaser.LayerF2)
-            DrawMiniStair(inner, GridSpec.MainStairUp, main, true, 2f, 78f, 1f);
-        if (layer == MazeChaser.LayerF1 || layer == MazeChaser.LayerB1)
-            DrawMiniStair(inner, GridSpec.MainStairDown, main, false, 2f, 78f, 1f);
-        if (layer == MazeChaser.LayerF1 || layer == MazeChaser.LayerF2)
-        {
-            DrawMiniStair(inner, GridSpec.EdgeStairWellNW, edge, false, 2f, 78f, 1f);
-            DrawMiniStair(inner, GridSpec.EdgeStairWellSE, edge, false, 2f, 78f, 1f);
-        }
+        bool f1 = layer == MazeChaser.LayerF1;
+        bool f2 = layer == MazeChaser.LayerF2;
+        bool b1 = layer == MazeChaser.LayerB1;
+        // 中庭主梯：上行段 F1(低端 z43)↔F2(高端 z50)，下行段 F1(高端 z39)↔B1(低端 z32)
+        if (f1 || f2) DrawMiniStair(inner, GridSpec.MainStairUp, main, true, 1f, f2, 2f, 78f, 1f);
+        if (f1 || b1) DrawMiniStair(inner, GridSpec.MainStairDown, main, true, 1f, f1, 2f, 78f, 1f);
+        // NW 边梯：双跑，低端在 z7、高端在 z14
+        if (f1 || f2) DrawMiniStair(inner, GridSpec.StairFootNW, edge, true, 1f, f2, 2f, 78f, 1f);
+        // SE 边梯：双跑，低端在 z77、高端在 z70
+        if (f1 || f2) DrawMiniStair(inner, GridSpec.StairFootSE, edge, true, -1f, f2, 2f, 78f, 1f);
+        // 下行梯：NW 由 x8(F1) 降到 x14(B1)，SE 由 x73(F1) 降到 x67(B1)
+        if (f1 || b1) DrawMiniStair(inner, GridSpec.EdgeStairWellNWDown, edge, false, -1f, f1, 2f, 78f, 1f);
+        if (f1 || b1) DrawMiniStair(inner, GridSpec.EdgeStairWellSEDown, edge, false, 1f, f1, 2f, 78f, 1f);
     }
 
-    void DrawMiniStair(Rect inner, Rect world, Color color, bool exitUp, float viewMin = 0f, float viewSize = 0f, float iconScale = 1f)
+    void DrawMiniStair(Rect inner, Rect world, Color color, bool vertical, float upperDir, bool onUpperLayer, float viewMin = 0f, float viewSize = 0f, float iconScale = 1f)
     {
         if (viewSize <= 0f) viewSize = GridSpec.Size;
         float line = Mathf.Max(1f, iconScale * 0.7f);
@@ -3991,31 +3996,57 @@ Vector3 PickSpawnCell()
         GUI.color = new Color(0.03f, 0.05f, 0.06f, 0.92f);
         GUI.DrawTexture(new Rect(r.x + line, r.y + line, Mathf.Max(1f, r.width - line * 2f), Mathf.Max(1f, r.height - line * 2f)), white);
 
-        int steps = Mathf.Clamp(Mathf.RoundToInt(r.height / (3.2f * iconScale)), 2, 4);
         GUI.color = new Color(color.r, color.g, color.b, 0.88f);
-        for (int i = 1; i <= steps; i++)
+        if (vertical)
         {
-            float yy = r.y + r.height * i / (steps + 1f);
-            GUI.DrawTexture(new Rect(r.x + line, yy, Mathf.Max(1f, r.width - line * 2f), line), white);
+            int steps = Mathf.Clamp(Mathf.RoundToInt(r.height / (3.2f * iconScale)), 2, 4);
+            for (int i = 1; i <= steps; i++)
+            {
+                float yy = r.y + r.height * i / (steps + 1f);
+                GUI.DrawTexture(new Rect(r.x + line, yy, Mathf.Max(1f, r.width - line * 2f), line), white);
+            }
+        }
+        else
+        {
+            int steps = Mathf.Clamp(Mathf.RoundToInt(r.width / (3.2f * iconScale)), 2, 5);
+            for (int i = 1; i <= steps; i++)
+            {
+                float xx = r.x + r.width * i / (steps + 1f);
+                GUI.DrawTexture(new Rect(xx, r.y + line, line, Mathf.Max(1f, r.height - line * 2f)), white);
+            }
         }
 
+        // 箭头指向本层这一侧的梯口：竖梯 +z 朝屏幕上方，横梯 +x 朝屏幕右方
+        float dirSign = onUpperLayer ? upperDir : -upperDir;
         float ad = Mathf.Max(7f, 9f * hudScale) * iconScale;
-        float ax = r.center.x - ad * 0.5f;
-        float ay = exitUp ? r.y - ad * 0.55f : r.yMax - ad * 0.45f;
+        float ax, ay, angle;
+        if (vertical)
+        {
+            ax = r.center.x - ad * 0.5f;
+            ay = dirSign > 0f ? r.y - ad * 0.55f : r.yMax - ad * 0.45f;
+            angle = dirSign > 0f ? 0f : 180f;
+        }
+        else
+        {
+            ax = dirSign > 0f ? r.xMax - ad * 0.45f : r.x - ad * 0.55f;
+            ay = r.center.y - ad * 0.5f;
+            angle = dirSign > 0f ? 90f : -90f;
+        }
+        ax = Mathf.Clamp(ax, inner.x + 1f, Mathf.Max(inner.x + 1f, inner.xMax - ad - 1f));
         ay = Mathf.Clamp(ay, inner.y + 1f, Mathf.Max(inner.y + 1f, inner.yMax - ad - 1f));
         Rect ar = new Rect(ax, ay, ad, ad);
         Texture2D arrow = GetExitArrowTexture();
         GUI.color = new Color(0f, 0f, 0f, 0.55f);
         GUI.DrawTexture(new Rect(ar.x + line, ar.y + line, ar.width, ar.height), arrow);
         GUI.color = color;
-        if (exitUp)
+        if (Mathf.Approximately(angle, 0f))
         {
             GUI.DrawTexture(ar, arrow);
         }
         else
         {
             Matrix4x4 old = GUI.matrix;
-            GUIUtility.RotateAroundPivot(180f, new Vector2(ar.center.x, ar.center.y));
+            GUIUtility.RotateAroundPivot(angle, new Vector2(ar.center.x, ar.center.y));
             GUI.DrawTexture(ar, arrow);
             GUI.matrix = old;
         }
@@ -4124,15 +4155,15 @@ Vector3 PickSpawnCell()
     {
         Color main = new Color(0.40f, 0.86f, 1f, 0.98f);
         Color edge = new Color(1f, 0.78f, 0.34f, 0.98f);
-        if (layer == MazeChaser.LayerF1 || layer == MazeChaser.LayerF2)
-            DrawMiniStair(map, GridSpec.MainStairUp, main, true, 0f, GridSpec.Size, 2.2f);
-        if (layer == MazeChaser.LayerF1 || layer == MazeChaser.LayerB1)
-            DrawMiniStair(map, GridSpec.MainStairDown, main, false, 0f, GridSpec.Size, 2.2f);
-        if (layer == MazeChaser.LayerF1 || layer == MazeChaser.LayerF2)
-        {
-            DrawMiniStair(map, GridSpec.EdgeStairWellNW, edge, false, 0f, GridSpec.Size, 2.2f);
-            DrawMiniStair(map, GridSpec.EdgeStairWellSE, edge, false, 0f, GridSpec.Size, 2.2f);
-        }
+        bool f1 = layer == MazeChaser.LayerF1;
+        bool f2 = layer == MazeChaser.LayerF2;
+        bool b1 = layer == MazeChaser.LayerB1;
+        if (f1 || f2) DrawMiniStair(map, GridSpec.MainStairUp, main, true, 1f, f2, 0f, GridSpec.Size, 2.2f);
+        if (f1 || b1) DrawMiniStair(map, GridSpec.MainStairDown, main, true, 1f, f1, 0f, GridSpec.Size, 2.2f);
+        if (f1 || f2) DrawMiniStair(map, GridSpec.StairFootNW, edge, true, 1f, f2, 0f, GridSpec.Size, 2.2f);
+        if (f1 || f2) DrawMiniStair(map, GridSpec.StairFootSE, edge, true, -1f, f2, 0f, GridSpec.Size, 2.2f);
+        if (f1 || b1) DrawMiniStair(map, GridSpec.EdgeStairWellNWDown, edge, false, -1f, f1, 0f, GridSpec.Size, 2.2f);
+        if (f1 || b1) DrawMiniStair(map, GridSpec.EdgeStairWellSEDown, edge, false, 1f, f1, 0f, GridSpec.Size, 2.2f);
     }
 
     void DrawBigLegend(Rect panel, float y)
