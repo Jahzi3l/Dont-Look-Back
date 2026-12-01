@@ -203,6 +203,9 @@ public float spawnMaxFrac = 0.85f;
     int hazardsUsed;
     Texture2D miniTex;
     int miniLayer = -1;
+    Texture2D bigTex;
+    int bigLayer = -1;
+    bool showBigMap;
 
     void BuildHazards()
     {
@@ -352,6 +355,8 @@ void StartNewGame()
         itemsUsed = 0;
         hazardsUsed = 0;
         miniLayer = -1;
+        bigLayer = -1;
+        showBigMap = false;
 
         ResetDoors();
         Vector3 spawn = startPos;
@@ -2207,9 +2212,9 @@ Vector3 PickSpawnCell()
         RailSeg(root.transform, metal, "F2_WellNW_W", 4f, 4f, 4f, 10f, 4.2f);
         RailSeg(root.transform, metal, "F2_WellNW_E", 6f, 6f, 4f, 10f, 4.2f);
         RailSeg(root.transform, metal, "F2_WellNW_S", 4f, 6f, 10f, 10f, 4.2f);
-        RailSeg(root.transform, metal, "F2_WellSE_W", 76f, 76f, 72f, 78f, 4.2f);
-        RailSeg(root.transform, metal, "F2_WellSE_E", 78f, 78f, 72f, 78f, 4.2f);
-        RailSeg(root.transform, metal, "F2_WellSE_S", 76f, 76f, 78f, 78f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellSE_W", 76f, 76f, 70f, 78f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellSE_E", 78f, 78f, 70f, 78f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellSE_S", 76f, 78f, 78f, 78f, 4.2f);
 
         Debug.Log("[Rails] 护栏就位 · 中庭挑空 2 层 + 边梯井 2 处");
     }
@@ -3508,6 +3513,8 @@ Vector3 PickSpawnCell()
             return;
         }
 
+        if (Input.GetKeyDown(KeyCode.M)) showBigMap = !showBigMap;
+
         if (Input.GetKeyDown(KeyCode.Q)) TryUseSkill(1);
         if (Input.GetKeyDown(KeyCode.E)) TryUseSkill(2);
         if (Input.GetKeyDown(KeyCode.R)) TryUseSkill(3);
@@ -3641,6 +3648,9 @@ Vector3 PickSpawnCell()
     private GUIStyle hudCenterStyle;
     private GUIStyle hudPromptStyle;
     private GUIStyle hudKeyCapStyle;
+    private GUIStyle hudMapLegendStyle;
+    private GUIStyle hudBigTitleStyle;
+    private GUIStyle hudBigLegendStyle;
     private Texture2D hudHeartTex;
     private readonly Dictionary<string, Texture2D> hudTexCache = new Dictionary<string, Texture2D>();
     private float hudScale = -1f;
@@ -3791,6 +3801,9 @@ Vector3 PickSpawnCell()
         hudCenterStyle = HudStyle(Mathf.RoundToInt(19f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
         hudPromptStyle = HudStyle(Mathf.RoundToInt(28f * s), FontStyle.Bold, TextAnchor.MiddleLeft);
         hudKeyCapStyle = HudStyle(Mathf.RoundToInt(26f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
+        hudMapLegendStyle = HudStyle(Mathf.RoundToInt(11f * s), FontStyle.Bold, TextAnchor.MiddleLeft);
+        hudBigTitleStyle = HudStyle(Mathf.RoundToInt(26f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
+        hudBigLegendStyle = HudStyle(Mathf.RoundToInt(16f * s), FontStyle.Bold, TextAnchor.MiddleLeft);
     }
 
     void HudText(Rect rect, string text, GUIStyle style, Color color)
@@ -3923,21 +3936,223 @@ Vector3 PickSpawnCell()
     {
         if (!IsPlaying || player == null) return;
         float s = hudScale;
-        float size = 128f * s;
-        Rect box = new Rect(42f * s, 92f * s, size, size);
-        HudBox(box, 10f * s, new Color(0.02f, 0.04f, 0.06f, 0.62f), new Color(1f, 1f, 1f, 0.14f), Mathf.Max(1f, 1f * s), true);
+        float size = 80f * s;
+        Rect box = new Rect(Screen.width - 30f * s - size, 30f * s, size, size);
+        HudBox(box, 8f * s, new Color(0.02f, 0.04f, 0.06f, 0.62f), new Color(1f, 1f, 1f, 0.14f), Mathf.Max(1f, 1f * s), true);
 
         int layer = PlayerLayer();
         EnsureMiniTex(layer);
-        Rect inner = new Rect(box.x + 4f * s, box.y + 4f * s, size - 8f * s, size - 8f * s);
-        GUI.DrawTexture(inner, miniTex, ScaleMode.StretchToFill);
+        Rect inner = new Rect(box.x + 3f * s, box.y + 3f * s, size - 6f * s, size - 6f * s);
+        // 裁掉最外圈墙体：只画 41×41 内部的 39×39
+        GUI.DrawTextureWithTexCoords(inner, miniTex, new Rect(1f / 41f, 1f / 41f, 39f / 41f, 39f / 41f));
+        DrawMiniStairs(inner, layer);
 
         int px, py;
         MazeChaser.WorldToCell(player.transform.position, out px, out py);
-        float cw = inner.width / 41f;
+        float cw = inner.width / 39f;
+        float dx = inner.x + (px - 1 + 0.5f) * cw;
+        float dy = inner.y + (39 - py + 0.5f) * cw;
         GUI.color = new Color(1f, 0.42f, 0.36f, 0.95f);
-        GUI.DrawTexture(new Rect(inner.x + px * cw - cw * 0.3f, inner.y + (40 - py) * cw - cw * 0.3f, cw * 1.6f, cw * 1.6f), white);
+        GUI.DrawTexture(new Rect(dx - cw * 0.8f, dy - cw * 0.8f, cw * 1.6f, cw * 1.6f), white);
         GUI.color = Color.white;
+    }
+
+    // 小地图楼梯标记：主梯宽条、边梯窄框，箭头指向该层的出口端
+    void DrawMiniStairs(Rect inner, int layer)
+    {
+        Color main = new Color(0.40f, 0.86f, 1f, 0.95f);
+        Color edge = new Color(1f, 0.78f, 0.34f, 0.95f);
+        if (layer == MazeChaser.LayerF1 || layer == MazeChaser.LayerF2)
+            DrawMiniStair(inner, GridSpec.MainStairUp, main, true, 2f, 78f, 1f);
+        if (layer == MazeChaser.LayerF1 || layer == MazeChaser.LayerB1)
+            DrawMiniStair(inner, GridSpec.MainStairDown, main, false, 2f, 78f, 1f);
+        if (layer == MazeChaser.LayerF1 || layer == MazeChaser.LayerF2)
+        {
+            DrawMiniStair(inner, GridSpec.EdgeStairWellNW, edge, false, 2f, 78f, 1f);
+            DrawMiniStair(inner, GridSpec.EdgeStairWellSE, edge, false, 2f, 78f, 1f);
+        }
+    }
+
+    void DrawMiniStair(Rect inner, Rect world, Color color, bool exitUp, float viewMin = 0f, float viewSize = 0f, float iconScale = 1f)
+    {
+        if (viewSize <= 0f) viewSize = GridSpec.Size;
+        float line = Mathf.Max(1f, iconScale * 0.7f);
+        float pm = inner.width / viewSize;
+        float minW = (world.width >= 3f ? 4f : 3f) * iconScale;
+        Rect r = new Rect(inner.x + (world.x - viewMin) * pm,
+                          inner.y + (viewMin + viewSize - world.yMax) * pm,
+                          Mathf.Max(minW, world.width * pm),
+                          Mathf.Max(8f * iconScale, world.height * pm));
+
+        GUI.color = new Color(0f, 0f, 0f, 0.72f);
+        GUI.DrawTexture(new Rect(r.x - line, r.y - line, r.width + line * 2f, r.height + line * 2f), white);
+        GUI.color = new Color(color.r, color.g, color.b, 0.95f);
+        GUI.DrawTexture(r, white);
+        GUI.color = new Color(0.03f, 0.05f, 0.06f, 0.92f);
+        GUI.DrawTexture(new Rect(r.x + line, r.y + line, Mathf.Max(1f, r.width - line * 2f), Mathf.Max(1f, r.height - line * 2f)), white);
+
+        int steps = Mathf.Clamp(Mathf.RoundToInt(r.height / (3.2f * iconScale)), 2, 4);
+        GUI.color = new Color(color.r, color.g, color.b, 0.88f);
+        for (int i = 1; i <= steps; i++)
+        {
+            float yy = r.y + r.height * i / (steps + 1f);
+            GUI.DrawTexture(new Rect(r.x + line, yy, Mathf.Max(1f, r.width - line * 2f), line), white);
+        }
+
+        float ad = Mathf.Max(7f, 9f * hudScale) * iconScale;
+        float ax = r.center.x - ad * 0.5f;
+        float ay = exitUp ? r.y - ad * 0.55f : r.yMax - ad * 0.45f;
+        ay = Mathf.Clamp(ay, inner.y + 1f, Mathf.Max(inner.y + 1f, inner.yMax - ad - 1f));
+        Rect ar = new Rect(ax, ay, ad, ad);
+        Texture2D arrow = GetExitArrowTexture();
+        GUI.color = new Color(0f, 0f, 0f, 0.55f);
+        GUI.DrawTexture(new Rect(ar.x + line, ar.y + line, ar.width, ar.height), arrow);
+        GUI.color = color;
+        if (exitUp)
+        {
+            GUI.DrawTexture(ar, arrow);
+        }
+        else
+        {
+            Matrix4x4 old = GUI.matrix;
+            GUIUtility.RotateAroundPivot(180f, new Vector2(ar.center.x, ar.center.y));
+            GUI.DrawTexture(ar, arrow);
+            GUI.matrix = old;
+        }
+        GUI.color = Color.white;
+    }
+
+    void DrawMiniLegend(Rect mapBox)
+    {
+        if (hudMapLegendStyle == null || mapBox.width < 96f) return;
+        float s = hudScale;
+        float y = mapBox.yMax + 5f * s;
+        Rect bar = new Rect(mapBox.x, y - 2f * s, 106f * s, 17f * s);
+        HudBox(bar, 4f * s, new Color(0.02f, 0.04f, 0.06f, 0.52f), new Color(1f, 1f, 1f, 0.10f), Mathf.Max(1f, 0.8f * s), true);
+
+        float x = bar.x + 6f * s;
+        DrawMiniLegendSwatch(new Rect(x, y + 2f * s, 12f * s, 9f * s), new Color(0.40f, 0.86f, 1f, 0.95f), true);
+        x += 16f * s;
+        HudText(new Rect(x, y, 24f * s, 17f * s), "主梯", hudMapLegendStyle, new Color(0.86f, 0.94f, 1f, 0.95f));
+        x += 28f * s;
+        DrawMiniLegendSwatch(new Rect(x, y, 6f * s, 15f * s), new Color(1f, 0.78f, 0.34f, 0.95f), false);
+        x += 10f * s;
+        HudText(new Rect(x, y, 36f * s, 17f * s), "楼梯间", hudMapLegendStyle, new Color(1f, 0.92f, 0.78f, 0.95f));
+    }
+
+    void DrawMiniLegendSwatch(Rect r, Color color, bool mainStair)
+    {
+        GUI.color = new Color(0f, 0f, 0f, 0.72f);
+        GUI.DrawTexture(new Rect(r.x - 1f, r.y - 1f, r.width + 2f, r.height + 2f), white);
+        GUI.color = color;
+        GUI.DrawTexture(r, white);
+        GUI.color = new Color(0.03f, 0.05f, 0.06f, 0.92f);
+        GUI.DrawTexture(new Rect(r.x + 1f, r.y + 1f, Mathf.Max(1f, r.width - 2f), Mathf.Max(1f, r.height - 2f)), white);
+        GUI.color = color;
+        for (int i = 1; i <= 2; i++)
+        {
+            float yy = r.y + r.height * i / 3f;
+            GUI.DrawTexture(new Rect(r.x + 1f, yy, Mathf.Max(1f, r.width - 2f), 1f), white);
+        }
+        GUI.color = Color.white;
+    }
+
+    void EnsureBigTex(int layer)
+    {
+        if (bigTex != null && bigLayer == layer) return;
+        bigLayer = layer;
+        if (bigTex != null) Destroy(bigTex);
+        bigTex = new Texture2D(41, 41, TextureFormat.RGBA32, false);
+        bigTex.filterMode = FilterMode.Point;
+        bigTex.wrapMode = TextureWrapMode.Clamp;
+        Color wall = new Color(0.62f, 0.68f, 0.66f, 1f);
+        Color open = new Color(0.055f, 0.075f, 0.085f, 1f);
+        Color[] px = new Color[41 * 41];
+        for (int y = 0; y < 41; y++)
+            for (int x = 0; x < 41; x++)
+                px[(40 - y) * 41 + x] = MazeChaser.IsOpenCell(layer, x, y) ? open : wall;
+        bigTex.SetPixels(px);
+        bigTex.Apply();
+    }
+
+    void DrawBigMap()
+    {
+        if (!IsPlaying || player == null || !showBigMap) return;
+        float s = hudScale;
+        int layer = PlayerLayer();
+        float sw = Screen.width;
+        float sh = Screen.height;
+        float mapSize = Mathf.Min(sw * 0.56f, sh * 0.76f);
+        float pad = 22f * s;
+        float titleH = 42f * s;
+        float legendH = 34f * s;
+        float panelW = mapSize + pad * 2f;
+        float panelH = titleH + mapSize + legendH + pad * 2f;
+        Rect panel = new Rect((sw - panelW) * 0.5f, (sh - panelH) * 0.5f, panelW, panelH);
+
+        GUI.color = new Color(0f, 0f, 0f, 0.58f);
+        GUI.DrawTexture(new Rect(0f, 0f, sw, sh), white);
+        GUI.color = Color.white;
+
+        HudBox(panel, 16f * s, new Color(0.015f, 0.025f, 0.035f, 0.96f), new Color(1f, 1f, 1f, 0.18f), Mathf.Max(1f, 1.4f * s), true);
+        HudText(new Rect(panel.x, panel.y + 6f * s, panel.width, titleH - 8f * s),
+            FloorLabel(layer) + " · 大地图", hudBigTitleStyle, new Color(0.92f, 0.97f, 1f, 0.98f));
+        HudText(new Rect(panel.x + pad, panel.y + 8f * s, 120f * s, 24f * s),
+            "M 关闭", hudBigLegendStyle, new Color(0.70f, 0.78f, 0.82f, 0.9f));
+
+        Rect map = new Rect(panel.x + pad, panel.y + titleH + pad * 0.5f, mapSize, mapSize);
+        // 外框留一点边，让最外圈墙也能看清
+        HudBox(new Rect(map.x - 3f * s, map.y - 3f * s, map.width + 6f * s, map.height + 6f * s),
+            6f * s, new Color(0.02f, 0.03f, 0.04f, 0.96f), new Color(1f, 1f, 1f, 0.16f), Mathf.Max(1f, s), true);
+        EnsureBigTex(layer);
+        GUI.DrawTexture(map, bigTex, ScaleMode.StretchToFill);
+        DrawBigStairs(map, layer);
+
+        float pm = map.width / GridSpec.Size;
+        Vector3 pp = player.transform.position;
+        float dx = map.x + pp.x * pm;
+        float dy = map.y + (GridSpec.Size - pp.z) * pm;
+        float dot = Mathf.Max(5f, 9f * s);
+        GUI.color = new Color(1f, 0.36f, 0.30f, 1f);
+        GUI.DrawTexture(new Rect(dx - dot * 0.5f, dy - dot * 0.5f, dot, dot), white);
+        GUI.color = Color.white;
+
+        DrawBigLegend(panel, map.yMax + 8f * s);
+    }
+
+    void DrawBigStairs(Rect map, int layer)
+    {
+        Color main = new Color(0.40f, 0.86f, 1f, 0.98f);
+        Color edge = new Color(1f, 0.78f, 0.34f, 0.98f);
+        if (layer == MazeChaser.LayerF1 || layer == MazeChaser.LayerF2)
+            DrawMiniStair(map, GridSpec.MainStairUp, main, true, 0f, GridSpec.Size, 2.2f);
+        if (layer == MazeChaser.LayerF1 || layer == MazeChaser.LayerB1)
+            DrawMiniStair(map, GridSpec.MainStairDown, main, false, 0f, GridSpec.Size, 2.2f);
+        if (layer == MazeChaser.LayerF1 || layer == MazeChaser.LayerF2)
+        {
+            DrawMiniStair(map, GridSpec.EdgeStairWellNW, edge, false, 0f, GridSpec.Size, 2.2f);
+            DrawMiniStair(map, GridSpec.EdgeStairWellSE, edge, false, 0f, GridSpec.Size, 2.2f);
+        }
+    }
+
+    void DrawBigLegend(Rect panel, float y)
+    {
+        float s = hudScale;
+        float totalW = 430f * s;
+        float x = panel.center.x - totalW * 0.5f;
+        DrawMiniLegendSwatch(new Rect(x, y + 3f * s, 22f * s, 12f * s), new Color(0.40f, 0.86f, 1f, 0.98f), true);
+        x += 30f * s;
+        HudText(new Rect(x, y, 54f * s, 22f * s), "主梯", hudBigLegendStyle, new Color(0.86f, 0.94f, 1f, 0.95f));
+        x += 62f * s;
+        DrawMiniLegendSwatch(new Rect(x, y + 1f * s, 10f * s, 20f * s), new Color(1f, 0.78f, 0.34f, 0.98f), false);
+        x += 18f * s;
+        HudText(new Rect(x, y, 82f * s, 22f * s), "楼梯间", hudBigLegendStyle, new Color(1f, 0.92f, 0.78f, 0.95f));
+        x += 92f * s;
+        GUI.color = new Color(1f, 0.36f, 0.30f, 1f);
+        GUI.DrawTexture(new Rect(x, y + 5f * s, 12f * s, 12f * s), white);
+        GUI.color = Color.white;
+        x += 18f * s;
+        HudText(new Rect(x, y, 30f * s, 22f * s), "你", hudBigLegendStyle, new Color(1f, 0.82f, 0.80f, 0.95f));
     }
 
     void DrawFloorBadge()
@@ -3947,7 +4162,7 @@ Vector3 PickSpawnCell()
         int layer = PlayerLayer();
         string line = FloorLabel(layer) + " · " + RoomLabel(player.transform.position);
         float w = 260f * s;
-        Rect r = new Rect((Screen.width - w) * 0.5f, 12f * s, w, 44f * s);
+        Rect r = new Rect((Screen.width - w) * 0.5f, 108f * s, w, 44f * s);
         Color accent = layer == MazeChaser.LayerB1 ? new Color(1f, 0.62f, 0.34f)
                      : layer == MazeChaser.LayerF2 ? new Color(0.62f, 0.82f, 1f)
                                                    : new Color(0.55f, 0.95f, 0.72f);
@@ -4006,14 +4221,15 @@ Vector3 PickSpawnCell()
         float timePulse = 0f;
         Color timeAccent = timeColor;
 
-        float tRight = sw - 40f * s;
         float digW = hudClockSmStyle.CalcSize(new GUIContent("0:00")).x;
-        Rect digits = new Rect(tRight - digW, 14f * s, digW, 60f * s);
         float iconD = 28f * s;
-        Rect clockIcon = new Rect(digits.x - 7f * s - iconD, digits.y + (digits.height - iconD) * 0.5f, iconD, iconD);
+        float clockW = iconD + 7f * s + digW;
+        float clockX = (sw - clockW) * 0.5f;
+        Rect clockIcon = new Rect(clockX, 12f * s + (60f * s - iconD) * 0.5f, iconD, iconD);
+        Rect digits = new Rect(clockIcon.xMax + 7f * s, 12f * s, digW, 60f * s);
         if (timeDanger)
         {
-            HudBox(new Rect(clockIcon.x - 8f * s, digits.y + 4f * s, tRight - clockIcon.x + 16f * s, digits.height - 8f * s),
+            HudBox(new Rect(clockX - 8f * s, digits.y + 4f * s, clockW + 16f * s, digits.height - 8f * s),
                    16f * s, Color.clear, new Color(1f, 0.36f, 0.32f, 0.18f + 0.40f * timePulse), Mathf.Max(1f, 1.5f * s), false);
         }
         DrawClockIcon(clockIcon, timeAccent);
@@ -4025,8 +4241,9 @@ Vector3 PickSpawnCell()
                 ? "供电 " + Mathf.CeilToInt(Mathf.Max(0f, powerTimer)) + "s"
                 : "燃料 x" + fuelCarried;
             Color pc = powerOn ? new Color(1f, 0.88f, 0.48f) : new Color(1f, 0.64f, 0.38f);
-            HudText(new Rect(digits.x - 46f * s, digits.y + digits.height + 3f * s, digW + 72f * s, 26f * s),
-                pwr, hudSkillCardStyle, pc);
+            float pw = digW + 72f * s;
+            HudText(new Rect(cx - pw * 0.5f, digits.y + digits.height + 3f * s, pw, 26f * s),
+                pwr, hudCenterStyle, pc);
         }
 
         // —— 左上：生命 ——
@@ -4050,7 +4267,7 @@ Vector3 PickSpawnCell()
         {
             string exitText = "出口就在附近";
             float exitTextW = hudRightStyle.CalcSize(new GUIContent(exitText)).x;
-            Rect exitRect = new Rect(tRight - exitTextW, 88f * s, exitTextW, 32f * s);
+            Rect exitRect = new Rect(cx - exitTextW * 0.5f, 160f * s, exitTextW, 32f * s);
             HudTextEx(exitRect, exitText, hudRightStyle, new Color(0.52f, 0.93f, 0.72f), true);
         }
 
@@ -4288,6 +4505,7 @@ Vector3 PickSpawnCell()
         {
             DrawFearOverlay();
             DrawHudV41();
+            if (showBigMap && IsPlaying) DrawBigMap();
         }
 
         if (hurtFloat > 0f)

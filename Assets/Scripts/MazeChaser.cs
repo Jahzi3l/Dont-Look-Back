@@ -111,9 +111,9 @@ public class MazeChaser : MonoBehaviour
         // 西北边缘梯：F1 房间 -> F2 房间
         new StairLink { la = LayerF1, lb = LayerF2, ax = 2, ay = 4, bx = 2, by = 1,
             path = new[] { new Vector3(5f, GroundY, 9f), new Vector3(5f, UpperY, 3.4f) } },
-        // 东南边缘梯：F1 房间 -> F2 房间
-        new StairLink { la = LayerF1, lb = LayerF2, ax = 38, ay = 38, bx = 38, by = 35,
-            path = new[] { new Vector3(77f, GroundY, 77f), new Vector3(77f, UpperY, 71.4f) } },
+        // 东南边缘梯：梯顶在 z70，F2 落脚格改到 z69，避免踩进新开的井洞
+        new StairLink { la = LayerF1, lb = LayerF2, ax = 38, ay = 38, bx = 38, by = 34,
+            path = new[] { new Vector3(77f, GroundY, 77f), new Vector3(77f, UpperY, 70.2f) } },
     };
 
     static int TotalNodes { get { return LinkNodeBase + Links.Length * 3; } }

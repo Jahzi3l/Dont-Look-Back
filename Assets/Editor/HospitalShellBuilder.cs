@@ -517,7 +517,10 @@ public static class HospitalShellBuilder
                 float fy = GridSpec.FloorY(layer);
                 string tag = "Part_" + GridSpec.DistrictNames[d] + "_L" + layer;
                 n += Box(p, tag + "_A", x0, gx - 1f, zc - 0.1f, zc + 0.1f, fy, fy + GridSpec.NetH, _wall);
-                n += Box(p, tag + "_B", gx + 1f, x1, zc - 0.1f, zc + 0.1f, fy, fy + GridSpec.NetH, _wall);
+                // SE 边梯在 x76..78 穿过 z70.8 的隔断：F1/F2 给梯口留 2m，B1 保持原墙
+                float bx1 = (d == GridSpec.DistrictSE && layer != GridSpec.LayerB1) ? 76f : x1;
+                if (bx1 > gx + 1.01f)
+                    n += Box(p, tag + "_B", gx + 1f, bx1, zc - 0.1f, zc + 0.1f, fy, fy + GridSpec.NetH, _wall);
                 n += Box(p, tag + "_Lintel", gx - 1f, gx + 1f, zc - 0.1f, zc + 0.1f, fy + 2.1f, fy + GridSpec.NetH, _wall);
             }
         }

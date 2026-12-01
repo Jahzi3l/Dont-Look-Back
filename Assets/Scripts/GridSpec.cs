@@ -179,7 +179,8 @@ public static class GridSpec
     public static readonly Rect MainBridge = new Rect(44f, 39f, 6f, 4f);
     public static readonly Rect MainNotch = new Rect(39f, 50f, 4f, 2f);
     public static readonly Rect EdgeStairWellNW = new Rect(4f, 4f, 2f, 6f);
-    public static readonly Rect EdgeStairWellSE = new Rect(76f, 72f, 2f, 6f);
+    // SE 踏步从 z76 升到 z70，井洞必须跟到 z70，否则梯顶 2m 埋在 F2 楼板下
+    public static readonly Rect EdgeStairWellSE = new Rect(76f, 70f, 2f, 8f);
     public const float EdgeStairWidth = 1.8f;
     public const int StairRisers = 21;
     public static readonly Rect MainLanding = new Rect(38f, 39f, 6f, 4f);
