@@ -570,7 +570,7 @@ public class MainMenuController : MonoBehaviour
         GUIStyle bottomRight = tinyStyle;
         bottomRight.alignment = TextAnchor.MiddleRight;
         Label(new Rect(w - 420f * s, vh - 50f * s, 380f * s, 30f * s),
-            "v10.0", bottomRight, Faint);
+            "v11.0", bottomRight, Faint);
 
         // 淡入 / 加载黑场
         if (fade > 0.001f)
