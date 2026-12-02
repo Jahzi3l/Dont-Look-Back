@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -309,9 +309,9 @@ public static class HospitalShellBuilder
             mat.mainTexture = tex;
         }
         n += StairSignQuad(p, "Sign_NW_F1", 6f, 6.25f, 0.012f, 0f, mat);
-        n += StairSignQuad(p, "Sign_NW_F2", 6f, 14.62f, 4.212f, 0f, mat);
+        n += StairSignQuad(p, "Sign_NW_F2", 4.9f, 15.60f, 4.212f, 0f, mat);
         n += StairSignQuad(p, "Sign_SE_F1", 76f, 77.40f, 0.012f, 0f, mat);
-        n += StairSignQuad(p, "Sign_SE_F2", 75f, 69.40f, 4.212f, 180f, mat);
+        n += StairSignQuad(p, "Sign_SE_F2", 76.1f, 68.40f, 4.212f, 180f, mat);
         n += StairSignQuad(p, "Sign_NW_B1", 15.7f, 15f, -4.188f, 90f, mat);
         n += StairSignQuad(p, "Sign_SE_B1", 66.3f, 75f, -4.188f, -90f, mat);
         n += Box(p, "Threshold_NW_F1", 4f, 8f, 6.78f, 6.92f, 0f, 0.012f, _nosing);
@@ -381,15 +381,15 @@ public static class HospitalShellBuilder
 
     // ---------- 双跑折返楼梯 ----------
     // 每跑 10 级：rise 0.21、run 0.30；两跑 + 平台共升 4.2m（20 级）。
-    // NW：A 跑 x4..5.9 从 z7 往南升到 z10（2.1m）；平台 x4..8 / z10..11；B 跑 x6.1..8 从 z11 往南升到 z14（4.2m）。
-    //     F1 入口在 z7 北侧，F2 出口在 z14 南侧；F2 楼板洞 x4..8 / z10..14。
-    // SE：A 跑 x75.1..77 从 z77 往北升到 z74（2.1m）；平台 x73..77 / z73..74；B 跑 x73..74.9 从 z74 往北升到 z71（4.2m）。
-    //     F1 入口在 z77 南侧，F2 出口在 z71 北侧；F2 楼板洞 x73..77 / z70..74。
+    // NW：A 跑 x4..5.9 从 z7 往南升到 z10（2.1m）；平台 x4..8 / z10..11.6（进深 1.6m）；B 跑 x6.1..8 从 z11.6 往南升到 z14.6（4.2m）。
+    //     F1 入口在 z7 北侧，F2 出口在 z14.6 南侧；F2 楼板洞 x4..8 / z9.4..14.6。
+    // SE：A 跑 x75.1..77 从 z77 往北升到 z74（2.1m）；平台 x73..77 / z72.4..74（进深 1.6m）；B 跑 x73..74.9 从 z72.4 往北升到 z69.4（4.2m）。
+    //     F1 入口在 z77 南侧，F2 出口在 z69.4 北侧；F2 楼板洞 x73..77 / z69.4..74.8。
     static int BuildDoubleRunNW(Transform p)
     {
         int n = 0;
         const float x0 = 4f, x1 = 8f, xaL = 5.9f, xbR = 6.1f;
-        const float zLow = 7f, zMid = 10f, zPlat = 11f, zHigh = 14f;
+        const float zLow = 7f, zMid = 10f, zPlat = 11.6f, zHigh = 14.6f;
         const float rise = 0.21f, run = 0.30f;
 
         for (int i = 0; i < 10; i++)
@@ -421,7 +421,7 @@ public static class HospitalShellBuilder
     {
         int n = 0;
         const float x0 = 73f, x1 = 77f, xaR = 75.1f, xbL = 74.9f;
-        const float zLow = 77f, zMid = 74f, zPlat = 73f, zHigh = 71f;
+        const float zLow = 77f, zMid = 74f, zPlat = 72.4f, zHigh = 69.4f;
         const float rise = 0.21f, run = 0.30f;
 
         // A 跑（东侧），从 z77 往北升到 z74。
@@ -579,15 +579,15 @@ public static class HospitalShellBuilder
 
                 if (alongX)
                 {
-                    n += Box(p, tag + "_J1", cx - 1f, cx - 0.9f, cz - 1f, cz + 1f, fy, fy + 2.1f, _trim);
-                    n += Box(p, tag + "_J2", cx + 0.9f, cx + 1f, cz - 1f, cz + 1f, fy, fy + 2.1f, _trim);
-                    n += Box(p, tag + "_Head", cx - 0.95f, cx + 0.95f, cz - 1f, cz + 1f, fy + 2.05f, fy + 2.15f, _trim);
+                    n += Box(p, tag + "_J1", cx - 1f, cx - 0.9f, cz - 1f, cz + 1f, fy, fy + 2.4f, _trim);
+                    n += Box(p, tag + "_J2", cx + 0.9f, cx + 1f, cz - 1f, cz + 1f, fy, fy + 2.4f, _trim);
+                    n += Box(p, tag + "_Head", cx - 0.95f, cx + 0.95f, cz - 1f, cz + 1f, fy + 2.35f, fy + 2.45f, _trim);
                 }
                 else
                 {
-                    n += Box(p, tag + "_J1", cx - 1f, cx + 1f, cz - 1f, cz - 0.9f, fy, fy + 2.1f, _trim);
-                    n += Box(p, tag + "_J2", cx - 1f, cx + 1f, cz + 0.9f, cz + 1f, fy, fy + 2.1f, _trim);
-                    n += Box(p, tag + "_Head", cx - 1f, cx + 1f, cz - 0.95f, cz + 0.95f, fy + 2.05f, fy + 2.15f, _trim);
+                    n += Box(p, tag + "_J1", cx - 1f, cx + 1f, cz - 1f, cz - 0.9f, fy, fy + 2.4f, _trim);
+                    n += Box(p, tag + "_J2", cx - 1f, cx + 1f, cz + 0.9f, cz + 1f, fy, fy + 2.4f, _trim);
+                    n += Box(p, tag + "_Head", cx - 1f, cx + 1f, cz - 0.95f, cz + 0.95f, fy + 2.35f, fy + 2.45f, _trim);
                 }
             }
         }
@@ -638,7 +638,7 @@ public static class HospitalShellBuilder
                 door.roomY = roomCellY;
                 door.corridorDir = dir;
                 door.doorWidth = 1.88f;
-                door.doorHeight = 2.05f;
+                door.doorHeight = 2.35f;
                 door.startOpen = false;
                 door.BuildDoorGeometry(_door, _trim, null, false);
                 EditorUtility.SetDirty(door);
@@ -685,7 +685,7 @@ public static class HospitalShellBuilder
                 door.roomY = roomCellY;
                 door.corridorDir = Vector3.forward;
                 door.doorWidth = 1.88f;
-                door.doorHeight = 2.05f;
+                door.doorHeight = 2.35f;
                 door.startOpen = true;
                 door.BuildDoorGeometry(_door, _trim, null, false);
                 EditorUtility.SetDirty(door);
@@ -722,7 +722,7 @@ public static class HospitalShellBuilder
                 float bx1 = (d == GridSpec.DistrictSE) ? 73f : x1;
                 if (bx1 > gx + 1.01f)
                     n += Box(p, tag + "_B", gx + 1f, bx1, zc - 0.1f, zc + 0.1f, fy, fy + GridSpec.NetH, _wall);
-                n += Box(p, tag + "_Lintel", gx - 1f, gx + 1f, zc - 0.1f, zc + 0.1f, fy + 2.1f, fy + GridSpec.NetH, _wall);
+                n += Box(p, tag + "_Lintel", gx - 1f, gx + 1f, zc - 0.1f, zc + 0.1f, fy + 2.4f, fy + GridSpec.NetH, _wall);
             }
         }
         return n;

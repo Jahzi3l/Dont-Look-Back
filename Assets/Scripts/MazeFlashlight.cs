@@ -2,7 +2,7 @@ using UnityEngine;
 
 /// <summary>
 /// 手电：V 开关，电量随时间消耗；按 1 强光爆闪（不再需要道具，消耗电量）。
-/// 满电 100、开局 100、每秒 0.25；开灯 16m / 强度 4.2 / 锥角 58°，关灯 4m 微光；
+/// 满电 100、开局 100、每秒 0.25；开灯 16m / 强度 2.6 / 锥角 58°，关灯 4m 微光；
 /// 低于 20% 闪烁，低于 5% 自动熄灭；拾取电池 +35%。
 /// 爆闪：25 电、3 秒冷却、10 米内定身 3 秒。
 /// </summary>
@@ -16,7 +16,7 @@ public class MazeFlashlight : MonoBehaviour
     public float lowThreshold = 20f;
     public float cutOffThreshold = 5f;
     public float spotAngle = 58f;
-    public float intensityOn = 4.2f;
+    public float intensityOn = 2.6f;
     public float intensityOff = 0.18f;
 
     [Header("强光爆闪")]
@@ -32,6 +32,9 @@ public class MazeFlashlight : MonoBehaviour
     public float Charge01 { get { return maxCharge > 0f ? Mathf.Clamp01(Charge / maxCharge) : 0f; } }
 
     Light spot;
+    GameObject lightGo;
+    MazePlayerController playerCtl;
+    Camera cachedCam;
     float flickerSeed;
     float flashCd;
     bool exhausted;
@@ -49,6 +52,7 @@ public class MazeFlashlight : MonoBehaviour
         if (old != null) DestroyImmediate(old.gameObject);
 
         GameObject go = new GameObject("Flashlight");
+        lightGo = go;
         go.transform.SetParent(transform, false);
         go.transform.localPosition = new Vector3(0.18f, 1.32f, 0.28f);
         go.transform.localRotation = Quaternion.identity;
@@ -85,8 +89,13 @@ public class MazeFlashlight : MonoBehaviour
 
     public void Toggle()
     {
-        if (!IsOn && (Charge <= cutOffThreshold || exhausted)) return;
+        if (!IsOn && (Charge <= cutOffThreshold || exhausted))
+        {
+            MazeAudio.Ui(MazeAudio.Sfx.Deny, 0.45f);
+            return;
+        }
         SetOn(!IsOn);
+        MazeAudio.Ui(MazeAudio.Sfx.ItemUse, 0.45f);
     }
 
     public void SetOn(bool on)
@@ -102,6 +111,7 @@ public class MazeFlashlight : MonoBehaviour
         if (Charge < flashCost) return false;
         Charge = Mathf.Max(0f, Charge - flashCost);
         flashCd = flashCooldown;
+        MazeAudio.Ui(MazeAudio.Sfx.Flash, 0.75f);
         if (Charge <= cutOffThreshold)
         {
             Charge = 0f;
@@ -145,6 +155,30 @@ public class MazeFlashlight : MonoBehaviour
 
         spot.range = Mathf.Lerp(spot.range, targetRange, 12f * Time.deltaTime);
         spot.intensity = Mathf.Lerp(spot.intensity, targetIntensity, 14f * Time.deltaTime);
+    }
+
+    // 手电挂在视点上：抬头低头、转身，光斑都跟着眼睛走。
+    void LateUpdate()
+    {
+        if (lightGo == null) return;
+
+        Transform view = ResolveView();
+        if (view == null) view = transform;
+
+        if (lightGo.transform.parent != view)
+        {
+            lightGo.transform.SetParent(view, false);
+            lightGo.transform.localPosition = new Vector3(0.14f, -0.10f, 0.22f);
+            lightGo.transform.localRotation = Quaternion.identity;
+        }
+    }
+
+    Transform ResolveView()
+    {
+        if (playerCtl == null) playerCtl = GetComponent<MazePlayerController>();
+        if (playerCtl != null && playerCtl.viewCamera != null) return playerCtl.viewCamera;
+        if (cachedCam == null) cachedCam = Camera.main;
+        return cachedCam != null ? cachedCam.transform : null;
     }
 
     void OnGUI()

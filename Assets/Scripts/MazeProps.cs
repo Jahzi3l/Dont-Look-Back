@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 public static class MazeProps
@@ -83,13 +83,17 @@ public static class MazeProps
         { var r = Root(parent, "Props_NW_" + L, V(mk, 11, 6, fy));
           for (int i = 0; i < 4; i++) {
             float z = -6f + i * 3.4f;
-            Box(r, "BedBase", new Vector3(-3.6f, 0.22f, z), new Vector3(0.9f, 0.44f, 2.0f), Steel(), true);
-            Box(r, "BedMattress", new Vector3(-3.6f, 0.5f, z), new Vector3(0.84f, 0.12f, 1.9f), White(), false);
-            Box(r, "BedHead", new Vector3(-3.6f, 0.75f, z-0.95f), new Vector3(0.9f, 1.1f, 0.08f), Steel(), false);
-            Box(r, "Nightstand", new Vector3(-2.9f, 0.28f, z-0.7f), new Vector3(0.5f, 0.56f, 0.45f), Wood(), true);
-            if (i % 2 == 0) { Box(r, "IVPole", new Vector3(-4.4f, 0.85f, z+0.6f), new Vector3(0.04f, 1.7f, 0.04f), Steel(), true);
-                              Box(r, "IVBag", new Vector3(-4.4f, 1.7f, z+0.6f), new Vector3(0.18f, 0.3f, 0.08f), Cloth(), false); }
-            if (i == 1 || i == 3) Box(r, "Curtain", new Vector3(-3.6f, 1.15f, z+1.55f), new Vector3(1.7f, 2.1f, 0.04f), Mat("curtain", new Color(0.58f, 0.66f, 0.63f), 0.05f), true);
+            // 一张床连同床头柜、输液架、隔帘算一组；整组压进门洞就整组不摆，
+            // 否则门口会只剩半张床或者一截孤零零的帘子。
+            if (DoorBlocked(r, new Vector3(-3.6f, 0.9f, z + 0.3f), new Vector3(1.9f, 1.8f, 2.9f))) continue;
+            var bed = Root(r, "Bed_" + i, Vector3.zero);
+            Box(bed, "BedBase", new Vector3(-3.6f, 0.22f, z), new Vector3(0.9f, 0.44f, 2.0f), Steel(), true);
+            Box(bed, "BedMattress", new Vector3(-3.6f, 0.5f, z), new Vector3(0.84f, 0.12f, 1.9f), White(), false);
+            Box(bed, "BedHead", new Vector3(-3.6f, 0.75f, z-0.95f), new Vector3(0.9f, 1.1f, 0.08f), Steel(), false);
+            Box(bed, "Nightstand", new Vector3(-2.9f, 0.28f, z-0.7f), new Vector3(0.5f, 0.56f, 0.45f), Wood(), true);
+            if (i % 2 == 0) { Box(bed, "IVPole", new Vector3(-4.4f, 0.85f, z+0.6f), new Vector3(0.04f, 1.7f, 0.04f), Steel(), true);
+                              Box(bed, "IVBag", new Vector3(-4.4f, 1.7f, z+0.6f), new Vector3(0.18f, 0.3f, 0.08f), Cloth(), false); }
+            if (i == 1 || i == 3) Box(bed, "Curtain", new Vector3(-3.6f, 1.15f, z+1.55f), new Vector3(1.7f, 2.1f, 0.04f), Mat("curtain", new Color(0.58f, 0.66f, 0.63f), 0.05f), true);
           }
           n += 16;
         }
@@ -208,7 +212,109 @@ public static class MazeProps
           n += 14;
         }
 
+        // 最后统一清一遍：任何整件家具（科室根节点的直接子节点）只要包围盒压进门洞，整件拆掉。
+        // 逐件写死坐标系太脆，这里按实际门洞反查，新增家具也不用再管。
+        PruneDoorBlockers(parent);
+        // 静态医院陈设（HospitalProps 的床/柜/桌）和这里的两套生成器会在同一格各摆一件，
+        // 二层 NW 病房就撞过整张床。重叠体积占较小者三成以上就拆运行时这件，留场景里那件。
+        PruneStaticOverlaps(parent);
         return n;
+    }
+
+    static void PruneStaticOverlaps(Transform parent)
+    {
+        if (parent == null) return;
+        GameObject hpGo = GameObject.Find("HospitalProps");
+        if (hpGo == null) return;
+        Transform hp = hpGo.transform;
+
+        List<Bounds> statics = new List<Bounds>();
+        Renderer[] hrs = hp.GetComponentsInChildren<Renderer>(true);
+        for (int i = 0; i < hrs.Length; i++)
+        {
+            if (hrs[i] == null || hrs[i] is ParticleSystemRenderer) continue;
+            if (IsFlatDecal(hrs[i].transform, hp)) continue;
+            statics.Add(hrs[i].bounds);
+        }
+        if (statics.Count == 0) return;
+
+        int pruned = 0;
+        for (int i = parent.childCount - 1; i >= 0; i--)
+        {
+            Transform root = parent.GetChild(i);
+            if (!root.name.StartsWith("Props_")) continue;
+            for (int j = root.childCount - 1; j >= 0; j--)
+            {
+                Transform ch = root.GetChild(j);
+                Renderer[] rs = ch.GetComponentsInChildren<Renderer>(true);
+                if (rs.Length == 0) continue;
+                Bounds b = rs[0].bounds;
+                for (int k = 1; k < rs.Length; k++) b.Encapsulate(rs[k].bounds);
+                float vol = b.size.x * b.size.y * b.size.z;
+                if (vol < 0.02f) continue;
+
+                bool hit = false;
+                for (int s = 0; s < statics.Count && !hit; s++)
+                {
+                    Bounds sb = statics[s];
+                    float ox = Mathf.Min(b.max.x, sb.max.x) - Mathf.Max(b.min.x, sb.min.x);
+                    float oy = Mathf.Min(b.max.y, sb.max.y) - Mathf.Max(b.min.y, sb.min.y);
+                    float oz = Mathf.Min(b.max.z, sb.max.z) - Mathf.Max(b.min.z, sb.min.z);
+                    if (ox <= 0.05f || oy <= 0.05f || oz <= 0.05f) continue;
+                    float overlap = ox * oy * oz;
+                    float sv = sb.size.x * sb.size.y * sb.size.z;
+                    float minV = Mathf.Min(vol, sv);
+                    if (minV <= 0.005f) continue;
+                    if (overlap / minV >= 0.30f) hit = true;
+                }
+                if (!hit) continue;
+
+                if (Application.isPlaying) UnityEngine.Object.Destroy(ch.gameObject);
+                else UnityEngine.Object.DestroyImmediate(ch.gameObject);
+                pruned++;
+            }
+        }
+        if (pruned > 0) Debug.Log("[MazeProps] 与静态陈设重叠，移除 " + pruned + " 件重复家具");
+    }
+
+    static bool IsFlatDecal(Transform t, Transform root)
+    {
+        for (Transform p = t; p != null; p = p.parent)
+        {
+            string n = p.name;
+            if (n == "Blood" || n == "Grime" || n == "WallMold" || n == "CeilDrip" || n == "Paper" || n == "Glass") return true;
+            if (p == root) break;
+        }
+        return false;
+    }
+
+    static void PruneDoorBlockers(Transform parent)
+    {
+        if (parent == null) return;
+        for (int i = parent.childCount - 1; i >= 0; i--)
+        {
+            Transform root = parent.GetChild(i);
+            if (!root.name.StartsWith("Props_")) continue;
+            for (int j = root.childCount - 1; j >= 0; j--)
+            {
+                Transform ch = root.GetChild(j);
+                Renderer[] rs = ch.GetComponentsInChildren<Renderer>(true);
+                if (rs.Length == 0) continue;
+                Bounds b = rs[0].bounds;
+                for (int k = 1; k < rs.Length; k++) b.Encapsulate(rs[k].bounds);
+                if (!MazeDoor.OverlapsOpening(b.center, b.extents, 0.15f)) continue;
+                if (Application.isPlaying) UnityEngine.Object.Destroy(ch.gameObject);
+                else UnityEngine.Object.DestroyImmediate(ch.gameObject);
+            }
+        }
+    }
+
+    /// <summary>局部包围盒换世界坐标，问一下是不是压在门洞净空里。</summary>
+    static bool DoorBlocked(Transform parent, Vector3 localCenter, Vector3 localSize)
+    {
+        Vector3 c = parent.TransformPoint(localCenter);
+        Vector3 h = new Vector3(Mathf.Abs(localSize.x), Mathf.Abs(localSize.y), Mathf.Abs(localSize.z)) * 0.5f;
+        return MazeDoor.OverlapsOpening(c, h, 0.15f);
     }
 
     static Vector3 V(GameObject mk, int cx, int cz, float fy)

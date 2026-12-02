@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 // 备用发电机的燃料罐：随机散落在三层，靠近后按 F 拾取。
 // 玩家一次只能带一桶（由 MazeGameManager 维护 fuelCarried）。
@@ -16,7 +16,7 @@ public class MazeFuel : MonoBehaviour
         go.transform.SetParent(parent, false);
 
         Vector3 p = MazeChaser.CellCenter(layer, x, y);
-        p.y = MazeChaser.FloorY(layer) - MazeChaser.GroundY + 0.85f;
+        p.y = MazeChaser.FloorY(layer) - MazeChaser.GroundY + 0.27f;
         go.transform.position = p;
 
         MazeFuel f = go.AddComponent<MazeFuel>();
@@ -48,7 +48,7 @@ public class MazeFuel : MonoBehaviour
         GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Quad);
         ring.name = "FuelRing";
         ring.transform.SetParent(transform, false);
-        ring.transform.localPosition = new Vector3(0f, -0.80f, 0f);
+        ring.transform.localPosition = new Vector3(0f, -0.265f, 0f);
         ring.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
         ring.transform.localScale = new Vector3(0.9f, 0.9f, 1f);
         Destroy(ring.GetComponent<Collider>());
@@ -60,11 +60,7 @@ public class MazeFuel : MonoBehaviour
 
     void Update()
     {
-        transform.Rotate(0f, 42f * Time.deltaTime, 0f, Space.World);
-        Vector3 p = transform.position;
-        float baseY = MazeChaser.FloorY(Layer) - MazeChaser.GroundY + 0.85f;
-        p.y = baseY + Mathf.Sin(Time.time * 2.4f + bobSeed) * 0.06f;
-        transform.position = p;
+        // 油桶落地放着，不浮动、不自转。
     }
 
     void Part(PrimitiveType t, Vector3 localPos, Vector3 localScale, Material mat)
@@ -100,6 +96,14 @@ public class MazeFuel : MonoBehaviour
     {
         Shader sh = Shader.Find("Legacy Shaders/Particles/Additive");
         if (sh == null) sh = Shader.Find("Particles/Additive");
+        if (sh == null) sh = Shader.Find("Sprites/Default");
+        if (sh == null) sh = Shader.Find("Unlit/Color");
+        if (sh == null) sh = Shader.Find("Standard");
+        if (sh == null)
+        {
+            Debug.LogWarning("[MazeFuel] 打包后找不到粒子着色器，使用内置错误着色器兜底");
+            sh = Shader.Find("Hidden/InternalErrorShader");
+        }
         Material m = new Material(sh);
         m.color = c;
         if (m.HasProperty("_TintColor")) m.SetColor("_TintColor", c);

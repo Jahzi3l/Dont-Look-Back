@@ -88,6 +88,54 @@ public static class HospitalMaterials
             new Color(0.150f, 0.030f, 0.025f), 0f, 0.35f, Color.black);
     }
 
+    /// <summary>血迹贴花 A：透明 Standard，贴地、不写深度、不投影。</summary>
+    public static Material BloodDecalA()
+    {
+        return EnsureDecal("HospBloodDecalA", HospitalTexture.BloodDecalA());
+    }
+
+    /// <summary>血迹贴花 B：更碎的一版，叠在 A 上打散轮廓。</summary>
+    public static Material BloodDecalB()
+    {
+        return EnsureDecal("HospBloodDecalB", HospitalTexture.BloodDecalB());
+    }
+
+    static Material EnsureDecal(string assetName, Texture2D tex)
+    {
+        string path = Dir + "/" + assetName + ".mat";
+        Material m = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (m == null)
+        {
+            Shader sh = Shader.Find("Standard");
+            if (sh == null)
+            {
+                Debug.LogError("[HospitalMaterials] 找不到 Standard Shader");
+                return null;
+            }
+            m = new Material(sh);
+            AssetDatabase.CreateAsset(m, path);
+        }
+
+        m.SetTexture("_MainTex", tex);
+        m.color = Color.white;
+        m.SetFloat("_Metallic", 0f);
+        m.SetFloat("_Glossiness", 0.08f);
+        m.SetFloat("_Mode", 3f);
+        m.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        m.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        m.SetInt("_ZWrite", 0);
+        m.DisableKeyword("_ALPHATEST_ON");
+        m.EnableKeyword("_ALPHABLEND_ON");
+        m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+        m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+        m.SetOverrideTag("RenderType", "Transparent");
+        m.DisableKeyword("_EMISSION");
+        m.SetColor("_EmissionColor", Color.black);
+
+        EditorUtility.SetDirty(m);
+        return m;
+    }
+
     /// <summary>抛光不锈钢：输液架、器械盘。</summary>
     public static Material Steel()
     {

@@ -1,7 +1,7 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
-public class MazeGameManager : MonoBehaviour
+public partial class MazeGameManager : MonoBehaviour
 {
     public enum LoseCause { None, Timeout, Caught }
 
@@ -22,7 +22,7 @@ public class MazeGameManager : MonoBehaviour
     public bool useBraidMaze = false;
     [Tooltip("墙顶高度，必须与场景里墙的实际高度一致")]
     public float roofHeight = 2.5f;
-    private const float RoofBatteryY = 4.95f; // 二层楼板顶面 4.2 + 电池悬浮 0.75
+    private const float RoofBatteryY = 4.52f; // 二层楼板顶面 4.2 + 电池半径 0.32
 
     public int gridW = 41;
     public int gridH = 41;
@@ -42,16 +42,21 @@ public float spawnMaxFrac = 0.85f;
     public int playerHearts = 2;
     [Tooltip("每局生成的追猎者数量")]
     public int chaserCount = 1;
-    public float chaserSpeed = 7.8f;
+    public float chaserSpeed = 7.4f;
     public float chaserHitRadius = 1.15f;
 
     [Tooltip("追猎者能够到的垂直高度差（米），超过就打不到墙顶上的玩家")]
     public float chaserVerticalReach = 1.2f;
-    public float chaserStunSeconds = 2f;
+    public float chaserStunSeconds = 1.0f;
     public float hurtInvuln = 1.1f;
-    public float knockbackDistance = 2f;
+    public float knockbackDistance = 1.6f;
     public float chaserSpawnMinPlayerDist = 24f;
     public float chaserSpawnMinChaserDist = 16f;
+
+    [Header("追猎者 V2")]
+    [Tooltip("开启后由 ChaserBrain 接管感知与决策；关闭则完全回到旧逻辑")]
+    public bool chaserBrainV2 = true;
+
     [Header("陷阱")]
     [Tooltip("每局生成的陷阱数量")]
     public int trapCount = 4;
@@ -100,6 +105,8 @@ public float spawnMaxFrac = 0.85f;
     private Transform chaserRoot;
     private readonly List<Transform> coins = new List<Transform>();
     private readonly List<Transform> keys = new List<Transform>();
+    // 锁在柜子里的钥匙：开度不足一半时不能拿，避免隔着柜门吸走。
+    private readonly Dictionary<Transform, MazeCabinet> keyCabinet = new Dictionary<Transform, MazeCabinet>();
     private readonly List<MazeChaser> chasers = new List<MazeChaser>();
 
     // ===== 密钥：两把，锁住安全出口 =====
@@ -133,6 +140,7 @@ public float spawnMaxFrac = 0.85f;
     bool powerOn;
     float powerTimer;
     Material lampHoodLitMat;
+    Material lampStemMat;
     Material generatorBulbMat;
 
     MazeAudio mazeAudio;
@@ -207,8 +215,28 @@ public float spawnMaxFrac = 0.85f;
     readonly List<MazeHazard> hazards = new List<MazeHazard>();
     Transform hazardRoot;
     Transform propsRoot;
+    // 静态陈设（HospitalProps 下的床、柜、桌、椅）的包围盒缓存，摆柜子时避让用
+    readonly List<Bounds> staticPropBounds = new List<Bounds>();
+
+    // ===== 剧情层：笔记 / 标语 / 可交互柜子 =====
+    Transform loreRoot;
+    Transform cabinetRoot;
+    readonly List<MazeNotePickup> notes = new List<MazeNotePickup>();
+    readonly List<MazeSignBoard> signs = new List<MazeSignBoard>();
+    readonly List<Vector2Int> roomSpotBuffer = new List<Vector2Int>();
+    MazeNotePickup noteNear;
+    MazeSignBoard signNear;
+    MazeCabinet cabinetNear;
+    bool loreFocus;
+    bool lorePanelOpen;
+    string loreTitle = "";
+    string loreBody = "";
+    string loreFoot = "";
     MazeHazard hazardNear;
     float hazardHold;
+    // 交互仲裁用：机关和 lore 各自到玩家的最近距离（平方），谁小谁拿 F 键
+    float hazardBestSq = float.MaxValue;
+    float loreBestSq = float.MaxValue;
     int itemsUsed;
     int hazardsUsed;
     Texture2D miniTex;
@@ -217,62 +245,136 @@ public float spawnMaxFrac = 0.85f;
     int bigLayer = -1;
     bool showBigMap;
 
+    // 配电箱：不再刷在房间角落，改挂到「门洞正对面的走廊墙」上。
+    // 玩家在走廊里一眼能看到；拉闸后电弧横穿走廊、顺着门洞打进房间，追猎者进出房门都会踩。
+    struct BreakerSpot
+    {
+        public readonly float X;
+        public readonly float Z;
+        public readonly float Yaw;
+        public BreakerSpot(float x, float z, float yaw) { X = x; Z = z; Yaw = yaw; }
+    }
+    static readonly BreakerSpot[] BreakerSpots =
+    {
+        // 坐标都贴在走廊一侧的墙面上（离墙 0.3m），Yaw 让电弧 local +x 横穿走廊。
+        new BreakerSpot(29.7f, 16f, 180f),   // NW 东门北侧，电弧朝 -X
+        new BreakerSpot(13f, 29.7f, 90f),    // NW 南门西侧，电弧朝 -Z
+        new BreakerSpot(41f, 29.7f, 90f),    // N 南门，电弧朝 -Z
+        new BreakerSpot(52.3f, 16f, 0f),     // NE 西门北侧，电弧朝 +X
+        new BreakerSpot(52.3f, 44f, 0f),     // E 西门，电弧朝 +X
+        new BreakerSpot(52.3f, 65f, 0f),     // SE 西门，电弧朝 +X
+        new BreakerSpot(69f, 29.7f, 90f),    // NE 南门，电弧朝 -Z
+        new BreakerSpot(29.7f, 44f, 180f),   // W 东门，电弧朝 -X
+        new BreakerSpot(29.7f, 72f, 180f),   // SW 东门，电弧朝 -X
+        new BreakerSpot(13f, 52.3f, -90f),   // SW 北门，电弧朝 +Z
+        new BreakerSpot(41f, 52.3f, -90f),   // S 北门，电弧朝 +Z
+        new BreakerSpot(69f, 52.3f, -90f),   // SE 北门，电弧朝 +Z
+    };
+    readonly int[] breakerPick = new int[3];
+
+    void PickBreakerSpots()
+    {
+        List<int> pool = new List<int>();
+        for (int i = 0; i < BreakerSpots.Length; i++) pool.Add(i);
+        for (int i = 0; i < breakerPick.Length; i++)
+        {
+            int k = Random.Range(i, pool.Count);
+            int t = pool[i]; pool[i] = pool[k]; pool[k] = t;
+            breakerPick[i] = pool[i];
+        }
+    }
+
     void BuildHazards()
     {
         if (hazardRoot != null) Destroy(hazardRoot.gameObject);
         hazards.Clear();
         hazardNear = null;
         hazardHold = 0f;
+        PickBreakerSpots();
         var root = new GameObject("Hazards");
         hazardRoot = root.transform;
         int idx = 0;
         for (int layer = 0; layer < 3; layer++)
         {
-            hazards.Add(MazeHazard.Create(HazardKind.Breaker, layer, 12, 20, idx++, hazardRoot));
+            float ground = MazeChaser.FloorY(layer) - MazeChaser.GroundY;
+            BreakerSpot spot = BreakerSpots[breakerPick[layer]];
+            Vector3 pos = new Vector3(spot.X, ground, spot.Z);
+            hazards.Add(MazeHazard.CreateAt(HazardKind.Breaker, layer, pos, spot.Yaw, idx++, hazardRoot));
             hazards.Add(MazeHazard.Create(HazardKind.Oxygen, layer, 20, 12, idx++, hazardRoot));
             hazards.Add(MazeHazard.Create(HazardKind.Ceiling, layer, 32, 20, idx++, hazardRoot));
             hazards.Add(MazeHazard.Create(HazardKind.Sprinkler, layer, 20, 28, idx++, hazardRoot));
         }
-        Debug.Log("[Hazard] devices=" + hazards.Count);
+        Debug.Log("[Hazard] devices=" + hazards.Count + " breaker=" + breakerPick[0] + "/" + breakerPick[1] + "/" + breakerPick[2]);
     }
 
     void UpdateHazards()
     {
         hazardNear = null;
-        if (!IsPlaying) { hazardHold = 0f; return; }
+        hazardBestSq = float.MaxValue;
+        if (!IsPlaying || player == null) { hazardHold = 0f; return; }
         Vector3 p = player.transform.position;
-        float best = 6.76f;
+        // 机关大多装在高处（喷淋挂在门楣、吊顶钢架贴着天花板），水平距离天然偏大。
+        // 原来 2.6m 会让玩家站在门洞外面差一点点够不着，放到 3.5m。
+        float best = 12.25f;
         for (int i = 0; i < hazards.Count; i++)
         {
             var h = hazards[i];
             if (h == null || h.IsUsed) continue;
+            // 三层机关的水平坐标是重合的（同一个格子），必须按高度分层，
+            // 否则会选到楼下那台，激活了也看不见任何效果。
+            if (Mathf.Abs(h.transform.position.y - p.y) > 2.2f) continue;
             Vector3 d = h.transform.position - p;
             d.y = 0f;
             float sq = d.sqrMagnitude;
             if (sq < best) { best = sq; hazardNear = h; }
         }
-        if (hazardNear == null) { hazardHold = 0f; return; }
-        if (Input.GetKey(KeyCode.F))
+        if (hazardNear != null) hazardBestSq = best;
+    }
+
+    // F 键的唯一消费者：机关和 lore 谁近谁拿。
+    // 以前 UpdateHazards 开头是 `if (loreFocus) return;` —— 机关旁边只要有便签/标语/柜子，
+    // lore 就把 F 全吞了，机关永远按不动。
+    void UpdateInteract()
+    {
+        if (!IsPlaying || flowPaused || lorePanelOpen) { hazardHold = 0f; return; }
+        bool hazardWins = hazardNear != null && hazardBestSq <= loreBestSq;
+
+        if (hazardWins)
         {
-            hazardHold += Time.deltaTime;
-            if (hazardHold >= 0.8f)
+            if (Input.GetKey(KeyCode.F))
             {
-                ShowSkillToast("已启动 · " + hazardNear.DisplayName, 1.6f);
-                hazardsUsed++;
-                hazardNear.Activate();
-                hazardHold = 0f;
+                hazardHold += Time.deltaTime;
+                if (hazardHold >= 0.8f)
+                {
+                    ShowSkillToast("已启动 · " + hazardNear.DisplayName, 1.6f);
+                    hazardsUsed++;
+                    hazardNear.Activate();
+                    hazardHold = 0f;
+                }
             }
+            else hazardHold = 0f;
+            return;
         }
-        else hazardHold = 0f;
+
+        hazardHold = 0f;
+        if (!loreFocus) return;
+        if (!Input.GetKeyDown(KeyCode.F)) return;
+        if (noteNear != null) PickUpNote(noteNear);
+        else if (signNear != null) ReadSign(signNear);
+        else if (cabinetNear != null) cabinetNear.Toggle();
     }
 
     void DrawHazardPrompt()
     {
         if (!IsPlaying || hazardNear == null) return;
+        // 机关只有真的拿到焦点才画提示，否则会和 lore 的提示同时冒出来
+        if (loreFocus && loreBestSq < hazardBestSq) return;
         var style = new GUIStyle(GUI.skin.box);
         style.alignment = TextAnchor.MiddleCenter;
-        style.fontSize = 14;
-        GUI.Box(new Rect(Screen.width * 0.5f - 140f, Screen.height - 132f, 280f, 30f),
+        style.fontSize = 16;
+        // 原来画在 Screen.height - 132，正好压在体力条和技能条那一排，看不见。
+        // 提到画面下方三分之一处（约 70% 高度），避开所有底部 UI。
+        GUI.Box(new Rect(Screen.width * 0.5f - 150f, Screen.height * 0.70f, 300f, 34f),
             hazardNear.PromptText + "  " + Mathf.RoundToInt(hazardHold / 0.8f * 100f) + "%", style);
     }
 
@@ -395,15 +497,20 @@ void StartNewGame()
         else if (player != null) MazeChaser.RebuildField(player.transform.position);
 
         RebuildCoins(spawn);
-        BuildKeys(spawn);
         if (propsRoot == null) { var propsGo = new GameObject("Props"); propsRoot = propsGo.transform; }
         for (int pl = 0; pl < 3; pl++) MazeProps.Build(propsRoot, pl);
         BuildHazards();
         BuildItems();
+        BuildLore();
+        BuildCabinets();
+        HideItemsInCabinets();
+        // 钥匙要落在桌面上或柜子里，必须等道具和柜子都建好再摆。
+        BuildKeys(spawn);
         if (useLegacyRoofStairs) BuildRoofLayer(spawn); else BuildUpperFloorCoins();
 
         SetPlayerTint(Color.white, 0f);
         BuildPowerSystem(spawn);
+        FlowReset();
     }
 
     int[,] exitDistField;
@@ -577,6 +684,8 @@ void StartNewGame()
         MakeGateBox(root.transform, "BoardBack", new Vector3(0f, 2.56f, -0.02f), new Vector3(0.78f, 0.44f, 0.05f), frameMat);
         Material signMat = new Material(Shader.Find("Unlit/Texture"));
         signMat.mainTexture = GetExitSignTexture();
+        signMat.mainTextureScale = new Vector2(-1f, 1f);
+        signMat.mainTextureOffset = new Vector2(1f, 0f);
         GameObject board = GameObject.CreatePrimitive(PrimitiveType.Quad);
         board.name = "ExitBoard";
         board.transform.SetParent(root.transform, false);
@@ -791,36 +900,7 @@ Vector3 PickSpawnCell()
         root.transform.position = exitMarker.position;
         root.transform.rotation = Quaternion.identity;
 
-        Color green = new Color(0.6f, 1f, 0.66f);
-
-        FxRig fx = new FxRig();
-        fx.root = root.transform;
-        fx.color = green;
-        fx.phase = 0f;
-        fx.glow = MakeGroundGlow("ExitGlow", root.transform, 2.0f, green, 0.30f).transform;
-        fx.ring = MakeGuideRing(root.transform, new Vector3(0f, 0.2f, 0f), 0.95f, green, 0.05f, 64);
-        fx.ring2 = MakeArcRing(root.transform, new Vector3(0f, 0.21f, 0f), 0.58f, green, 0.035f, 48);
-        fx.pulse = MakePulseRing(root.transform, green, 0.5f).GetComponent<LineRenderer>();
-        fx.orbs = new Transform[5];
-        for (int i = 0; i < fx.orbs.Length; i++) fx.orbs[i] = MakeOrb(root.transform, green, 0.09f, "ExitOrb" + i);
-        fx.motes = new Transform[4];
-        for (int i = 0; i < fx.motes.Length; i++) fx.motes[i] = MakeOrb(root.transform, green, 0.06f, "ExitMote" + i);
-
-        GameObject lampGo = new GameObject("ExitLight");
-        lampGo.transform.SetParent(root.transform, false);
-        lampGo.transform.localPosition = new Vector3(0f, 0.6f, 0f);
-        Light lamp = lampGo.AddComponent<Light>();
-        lamp.type = LightType.Point;
-        lamp.color = green;
-        // 出口常刷在二层楼板下面：点光必须投影，否则会直接穿过 3.9m 净空的楼板照亮楼上。
-        lamp.range = 4.6f;
-        lamp.intensity = 0.5f;
-        lamp.shadows = LightShadows.Hard;
-        lamp.shadowBias = 0.05f;
-
-        exitFx = fx;
-
-        // 安全出口标识：绿色灯箱 + 最后一段地面导向箭头
+        // 出口门口的地面光斑、粒子环和绿色点光已按需求去掉，只留门上方的安全出口灯箱。
         BuildExitGate();
         BuildExitGuide(root.transform);
     }
@@ -1029,6 +1109,9 @@ Vector3 PickSpawnCell()
         Material m = new Material(sh);
         m.name = "ExitBoardMat";
         m.mainTexture = tex;
+        // 牌面 Quad 绕 Y 转了 180° 才能看见，纹理会左右镜像；负 Tiling 抵回来。
+        m.mainTextureScale = new Vector2(-1f, 1f);
+        m.mainTextureOffset = new Vector2(1f, 0f);
         m.color = new Color(0.82f, 1f, 0.86f, 1f);
         return m;
     }
@@ -1099,11 +1182,19 @@ Vector3 PickSpawnCell()
         faceMat.mainTexture = GetExitSignTexture();
         if (faceMat.HasProperty("_Color")) faceMat.color = Color.white;
 
+        // 背面 Quad 绕 Y 转了 180°，用独立镜像材质；正面保持正常。
+        Material backMat = new Material(faceShader);
+        backMat.mainTexture = GetExitSignTexture();
+        backMat.mainTextureScale = new Vector2(-1f, 1f);
+        backMat.mainTextureOffset = new Vector2(1f, 0f);
+        if (backMat.HasProperty("_Color")) backMat.color = Color.white;
+
         GameObject front = GameObject.CreatePrimitive(PrimitiveType.Quad);
         front.name = "SignFace";
         front.transform.SetParent(mount.transform, false);
         front.transform.localPosition = new Vector3(0f, 0f, -0.028f);
         front.transform.localScale = new Vector3(1.42f, 0.64f, 1f);
+        // 绿色光晕与牌下补光已按需求去掉，只留灯箱本身。
         StripCollider(front);
         Renderer fr = front.GetComponent<Renderer>();
         fr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -1121,89 +1212,15 @@ Vector3 PickSpawnCell()
         Renderer br = back.GetComponent<Renderer>();
         br.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         br.receiveShadows = false;
-        br.sharedMaterial = faceMat;
+        br.sharedMaterial = backMat;
         power.AddBoard(br);
-
-        // 远看也认得出的绿色光晕
-        GameObject halo = GameObject.CreatePrimitive(PrimitiveType.Quad);
-        halo.name = "SignHalo";
-        halo.transform.SetParent(mount.transform, false);
-        halo.transform.localPosition = new Vector3(0f, 0f, -0.05f);
-        halo.transform.localScale = new Vector3(1.75f, 1.15f, 1f);
-        StripCollider(halo);
-        Renderer hr = halo.GetComponent<Renderer>();
-        hr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        hr.receiveShadows = false;
-        hr.sharedMaterial = MakeAdditiveMaterial(GetRadialGlowTexture(), new Color(0.20f, 1f, 0.50f, 0.16f));
-
-        // 牌下方的绿色补光，照出出口那一小块
-        GameObject lampGo = new GameObject("SignLight");
-        lampGo.transform.SetParent(mount.transform, false);
-        lampGo.transform.localPosition = new Vector3(0f, -0.15f, -0.32f);
-        Light lamp = lampGo.AddComponent<Light>();
-        lamp.type = LightType.Point;
-        lamp.color = new Color(0.35f, 1f, 0.55f);
-        lamp.range = 3.0f;
-        lamp.intensity = 0.35f;
-        lamp.shadows = LightShadows.None;
-        power.AddSignLight(lamp);
     }
 
     void BuildExitGuide(Transform parent)
     {
         if (exitDistField == null) return;
-        bool[,] open = MazeChaser.OpenGrid;
-        if (open == null) return;
 
-        // 地面箭头只留出口最后 8 米（4 格），远处全靠墙上疏散牌
-        Material nearMat = MakeAdditiveMaterial(GetExitArrowTexture(), new Color(0.30f, 1f, 0.50f, 0.46f));
-        GameObject guideRoot = new GameObject("ExitGuideArrows");
-        guideRoot.transform.SetParent(parent, true);
-        guideRoot.transform.position = Vector3.zero;
-        guideRoot.transform.rotation = Quaternion.identity;
-
-        int[] dxs = { 1, -1, 0, 0 };
-        int[] dys = { 0, 0, 1, -1 };
-        int count = 0;
-        for (int x = 1; x < gridW - 1; x++)
-        {
-            for (int y = 1; y < gridH - 1; y++)
-            {
-                int d = exitDistField[x, y];
-                if (d < 1 || d > 4) continue;
-                if ((d & 1) != 0) continue;
-                if (!open[x, y]) continue;
-
-                int bx = -1, by = -1, best = d;
-                for (int i = 0; i < 4; i++)
-                {
-                    int nx = x + dxs[i], ny = y + dys[i];
-                    if (nx < 1 || ny < 1 || nx >= gridW - 1 || ny >= gridH - 1) continue;
-                    int nd = exitDistField[nx, ny];
-                    if (nd >= 0 && nd < best) { best = nd; bx = nx; by = ny; }
-                }
-                if (bx < 0) continue;
-
-                Vector3 dir = new Vector3(bx - x, 0f, by - y);
-                Vector3 p = CellCenter(x, y);
-                p.y = 0.035f;
-
-                GameObject a = GameObject.CreatePrimitive(PrimitiveType.Quad);
-                a.name = "GuideArrow";
-                a.transform.SetParent(guideRoot.transform, true);
-                a.transform.position = p;
-                a.transform.rotation = Quaternion.LookRotation(dir, Vector3.up) * Quaternion.Euler(90f, 0f, 0f);
-                a.transform.localScale = new Vector3(0.58f, 0.58f, 1f);
-                StripCollider(a);
-                Renderer r = a.GetComponent<Renderer>();
-                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                r.receiveShadows = false;
-                r.sharedMaterial = nearMat;
-                count++;
-            }
-        }
-        guideRoot.SetActive(count > 0);
-
+        // 地面箭头已按需求去掉，只保留墙面疏散牌。
         BuildExitWallBoards(parent);
     }
 
@@ -1815,6 +1832,7 @@ Vector3 PickSpawnCell()
         doorNear = null;
         doorFocus = false;
         if (player == null) return;
+        if (loreFocus) return;
         if (MazeDoor.All.Count == 0) MazeDoor.RefreshRegistry();
         Vector3 pp = player.transform.position;
 
@@ -1899,26 +1917,514 @@ Vector3 PickSpawnCell()
     // 每局重新铺一遍：沿出生点→出口的主路线等距埋点，不堆在没人走的角落。
     // 陷阱是“提前埋、引它踩”的伏笔，不该堆在没人走的角落。
     // ---------------- 第 7 步：消耗道具 ----------------
+    // ===================== 剧情层：笔记 / 标语 / 柜子 =====================
+
+    void BuildLore()
+    {
+        if (loreRoot != null) Destroy(loreRoot.gameObject);
+        var rootGo = new GameObject("Lore");
+        loreRoot = rootGo.transform;
+        loreRoot.SetParent(transform, false);
+        MazeLore.Build(loreRoot);
+
+        notes.Clear();
+        signs.Clear();
+        MazeNotePickup[] ns = loreRoot.GetComponentsInChildren<MazeNotePickup>(true);
+        for (int i = 0; i < ns.Length; i++) notes.Add(ns[i]);
+        MazeSignBoard[] ss = loreRoot.GetComponentsInChildren<MazeSignBoard>(true);
+        for (int i = 0; i < ss.Length; i++) signs.Add(ss[i]);
+        Debug.Log("[Lore] notes=" + notes.Count + " signs=" + signs.Count);
+    }
+
+    void BuildCabinets()
+    {
+        if (cabinetRoot != null) Destroy(cabinetRoot.gameObject);
+        MazeCabinet.All.Clear();
+        var rootGo = new GameObject("Cabinets");
+        cabinetRoot = rootGo.transform;
+        cabinetRoot.SetParent(transform, false);
+        Physics.SyncTransforms();
+        CacheStaticPropBounds();
+
+        string[] labels = { "储物柜", "病历柜", "药品柜", "器械柜", "被服柜", "资料柜", "储物柜", "更衣柜" };
+        int idx = 0;
+        // 贴墙三档内缩：原点是 0.25m，被楼梯/梯井占了就往房间里让一档。
+        float[] insets = { 0.25f, 1.05f, 1.85f };
+        for (int layer = 0; layer < 3; layer++)
+        {
+            float ground = MazeChaser.FloorY(layer) - MazeChaser.GroundY;
+            for (int d = 0; d < GridSpec.Districts.Length; d++)
+            {
+                RectInt r = GridSpec.Districts[d];
+                float x0 = r.xMin * 2f + 2f;
+                float x1 = (r.xMax - 1) * 2f;
+                float z0 = r.yMin * 2f + 2f;
+                float z1 = (r.yMax - 1) * 2f;
+                string label = labels[d % labels.Length];
+                for (int side = 0; side < 2; side++)
+                {
+                    float yaw = side == 0 ? 0f : 180f;
+                    for (int xi = 0; xi < 3; xi++)
+                    {
+                        float px = x0 + (x1 - x0) * (0.20f + xi * 0.30f);
+                        for (int ii = 0; ii < insets.Length; ii++)
+                        {
+                            float pz = side == 0 ? z0 + insets[ii] : z1 - insets[ii];
+                            if (TryCabinet(cabinetRoot, layer, ground, new Vector3(px, ground, pz), yaw, ref idx, label)) break;
+                        }
+                    }
+                }
+            }
+        }
+        Debug.Log("[Cabinet] built " + idx);
+    }
+
+    bool TryCabinet(Transform root, int layer, float ground, Vector3 pos, float yaw, ref int idx, string label)
+    {
+        // 楼梯、梯井、平台、桥面一律不许摆柜子；F1/F2 中庭挑空也没有地板。
+        // 按柜子占地（中心 + 四角）判，不只看中心点：中心擦着边进来、柜身已经压住楼梯口。
+        if (CabinetTouchesStair(pos, 0.9f)) return false;
+        if (layer < 2 && CabinetTouchesAtriumVoid(pos, 0.9f)) return false;
+
+        Vector3 center = pos + new Vector3(0f, 0.98f, 0f);
+        Vector3 half = new Vector3(0.53f, 0.99f, 0.27f);
+
+        // 门洞净空按包围盒判：柜子 1.06 宽，圆心离门 1.7m 时边缘已经压进门洞。
+        // pad 0.55：贴着门框站也一样打不开门。
+        if (MazeDoor.OverlapsOpening(center, half, 0.55f)) return false;
+        if (Vector3.Distance(pos, startPos) < 2.6f) return false;
+        // 机关（配电箱、氧气瓶等）和墙面标语/笔记也是「先刷的」，柜子必须绕开。
+        if (RootOverlaps(hazardRoot, center, half, 0.35f)) return false;
+        if (RootOverlaps(loreRoot, center, half, 0.25f)) return false;
+
+        // 两扇门从铰链往柜前扫，开满 100° 时门板落在柜前约 0.47m。
+        // 柜体没碰、门却刮到床，就是上次漏掉的那种穿模，所以门前再测一个扫掠盒。
+        Vector3 fwd = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+        Vector3 doorCenter = center + fwd * 0.45f;
+
+        // 运行时房间道具：床、柜台、输液架、窗帘……
+        if (propsRoot != null)
+        {
+            Renderer[] rs = propsRoot.GetComponentsInChildren<Renderer>();
+            for (int i = 0; i < rs.Length; i++)
+            {
+                Renderer r = rs[i];
+                if (r == null || !r.enabled) continue;
+                Bounds b = r.bounds;
+                if (BoundsOverlap(b, center, half, 0.02f) ||
+                    BoundsOverlap(b, doorCenter, half, 0.02f)) return false;
+            }
+        }
+        // 场景里的静态陈设：HospitalProps 的病床、柜台、椅子……（贴片已缓存时排除）
+        for (int i = 0; i < staticPropBounds.Count; i++)
+        {
+            if (BoundsOverlap(staticPropBounds[i], center, half, 0.02f) ||
+                BoundsOverlap(staticPropBounds[i], doorCenter, half, 0.02f)) return false;
+        }
+
+        for (int i = 0; i < MazeCabinet.All.Count; i++)
+        {
+            MazeCabinet c = MazeCabinet.All[i];
+            if (c == null || c.Layer != layer) continue;
+            if (Vector3.Distance(c.transform.position, pos) < 1.25f) return false;
+        }
+
+        MazeCabinet.Create(root, layer, pos, yaw, idx++, label);
+        return true;
+    }
+
+    // 柜子占地（中心 + 四角）碰没碰到楼梯带 / 中庭挑空。
+    bool CabinetTouchesStair(Vector3 pos, float margin)
+    {
+        if (GridSpec.InStairZone(pos, margin)) return true;
+        for (int sx = -1; sx <= 1; sx += 2)
+            for (int sz = -1; sz <= 1; sz += 2)
+                if (GridSpec.InStairZone(pos + new Vector3(sx * 0.53f, 0f, sz * 0.27f), margin)) return true;
+        return false;
+    }
+
+    bool CabinetTouchesAtriumVoid(Vector3 pos, float margin)
+    {
+        if (GridSpec.InAtriumVoid(pos, margin)) return true;
+        for (int sx = -1; sx <= 1; sx += 2)
+            for (int sz = -1; sz <= 1; sz += 2)
+                if (GridSpec.InAtriumVoid(pos + new Vector3(sx * 0.53f, 0f, sz * 0.27f), margin)) return true;
+        return false;
+    }
+
+    // 柜子包围盒和某个 root 下任一 Renderer 的包围盒相交（带 pad）。
+    bool RootOverlaps(Transform root, Vector3 center, Vector3 half, float pad)
+    {
+        if (root == null) return false;
+        Renderer[] rs = root.GetComponentsInChildren<Renderer>(true);
+        for (int i = 0; i < rs.Length; i++)
+        {
+            Renderer r = rs[i];
+            if (r == null || !r.enabled) continue;
+            if (BoundsOverlap(r.bounds, center, half, pad)) return true;
+        }
+        return false;
+    }
+
+    // 轴对齐包围盒 vs 以 center/half 描述的房间盒。
+    static bool BoundsOverlap(Bounds b, Vector3 center, Vector3 half, float pad)
+    {
+        return Mathf.Abs(b.center.x - center.x) < b.extents.x + half.x + pad &&
+               Mathf.Abs(b.center.y - center.y) < b.extents.y + half.y + pad &&
+               Mathf.Abs(b.center.z - center.z) < b.extents.z + half.z + pad;
+    }
+
+    // HospitalProps 是编辑期摆好的静态陈设，运行时不会动；摆柜子前缓存一次包围盒，
+    // 否则柜子只避让运行时道具，会直接刷到病床、柜台上。
+    void CacheStaticPropBounds()
+    {
+        staticPropBounds.Clear();
+        Transform hp = null;
+        GameObject go = GameObject.Find("HospitalProps");
+        if (go != null) hp = go.transform;
+        else
+        {
+            Transform[] all = FindObjectsOfType<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i].name == "HospitalProps") { hp = all[i]; break; }
+            }
+        }
+        if (hp == null)
+        {
+            Debug.LogWarning("[Cabinet] HospitalProps not found, static props are not avoided");
+            return;
+        }
+        Renderer[] rs = hp.GetComponentsInChildren<Renderer>(true);
+        for (int i = 0; i < rs.Length; i++)
+        {
+            Renderer r = rs[i];
+            if (r == null || !r.enabled) continue;
+            if (IsGroundDecal(r.transform, hp)) continue;
+            staticPropBounds.Add(r.bounds);
+        }
+        Debug.Log("[Cabinet] static prop bounds=" + staticPropBounds.Count);
+    }
+
+    // 地面/墙面贴片不参与避让：血迹、积垢、墙根霉、天花板水渍、散纸、碎玻璃。
+    static bool IsGroundDecal(Transform t, Transform root)
+    {
+        while (t != null && t != root)
+        {
+            string n = t.name;
+            if (n == "Blood" || n == "Grime" || n == "WallMold" ||
+                n == "CeilDrip" || n == "Paper" || n == "Glass") return true;
+            t = t.parent;
+        }
+        return false;
+    }
+
+    void UpdateLoreFocus()
+    {
+        noteNear = null;
+        signNear = null;
+        cabinetNear = null;
+        loreFocus = false;
+        loreBestSq = float.MaxValue;
+        if (!IsPlaying || player == null || flowPaused || lorePanelOpen) return;
+
+        Vector3 pp = player.transform.position;
+        // 三类可交互物共用同一个焦点：谁离得最近谁赢。
+        // 以前是 note→sign→cabinet 固定优先级，柜子边上贴着标语时会提示成「标语」，串台。
+        // 便签和标语补高度过滤：三层是叠在一起的，楼下的同类物件不该隔着地板抢焦点。
+        float bestSq = float.MaxValue;
+
+        MazeNotePickup bn = null;
+        for (int i = 0; i < notes.Count; i++)
+        {
+            MazeNotePickup n = notes[i];
+            if (n == null) continue;
+            if (Mathf.Abs(n.transform.position.y - pp.y) > 2.5f) continue;
+            Vector3 d = n.transform.position - pp;
+            d.y = 0f;
+            float sq = d.sqrMagnitude;
+            if (sq < bestSq && sq < 2.2f * 2.2f) { bestSq = sq; bn = n; }
+        }
+
+        MazeSignBoard bs = null;
+        for (int i = 0; i < signs.Count; i++)
+        {
+            MazeSignBoard sb = signs[i];
+            if (sb == null) continue;
+            if (Mathf.Abs(sb.transform.position.y - pp.y) > 2.5f) continue;
+            Vector3 d = sb.transform.position - pp;
+            d.y = 0f;
+            float sq = d.sqrMagnitude;
+            if (sq < bestSq && sq < 2.7f * 2.7f) { bestSq = sq; bs = sb; }
+        }
+
+        MazeCabinet bc = null;
+        for (int i = 0; i < MazeCabinet.All.Count; i++)
+        {
+            MazeCabinet c = MazeCabinet.All[i];
+            if (c == null) continue;
+            if (Mathf.Abs(c.transform.position.y - pp.y) > 2.2f) continue;
+            Vector3 d = c.transform.position - pp;
+            d.y = 0f;
+            float sq = d.sqrMagnitude;
+            if (sq < bestSq && sq < 2.6f * 2.6f) { bestSq = sq; bc = c; }
+        }
+
+        noteNear = bn;
+        signNear = bs;
+        cabinetNear = bc;
+
+        if (noteNear == null && signNear == null && cabinetNear == null) return;
+        loreFocus = true;
+        loreBestSq = bestSq;
+        // F 键不再在这里消费：交给 UpdateInteract 统一仲裁，
+        // 机关离得更近时该归机关，不然机关旁边一贴标语就永远按不动。
+    }
+
+    void PickUpNote(MazeNotePickup n)
+    {
+        MazeLore.NoteDef def = default(MazeLore.NoteDef);
+        bool found = false;
+        for (int i = 0; i < MazeLore.Notes.Length; i++)
+        {
+            if (MazeLore.Notes[i].id == n.NoteId) { def = MazeLore.Notes[i]; found = true; break; }
+        }
+        if (!found) return;
+        bool wasRead = MazeLore.HasRead(def.id);
+        MazeLore.MarkRead(def.id);
+        MazeAudio.Ui(MazeAudio.Sfx.Pickup, 0.55f);
+        string foot = wasRead
+            ? "已读 · " + MazeLore.ReadNoteCount() + " / " + MazeLore.Notes.Length
+            : "新发现 · " + MazeLore.ReadNoteCount() + " / " + MazeLore.Notes.Length;
+        OpenLorePanel("笔记 · " + def.title, def.body, foot);
+        notes.Remove(n);
+        if (n != null) Destroy(n.gameObject);
+        noteNear = null;
+    }
+
+    void ReadSign(MazeSignBoard sb)
+    {
+        MazeLore.SignDef def = default(MazeLore.SignDef);
+        bool found = false;
+        for (int i = 0; i < MazeLore.Signs.Length; i++)
+        {
+            if (MazeLore.Signs[i].id == sb.SignId) { def = MazeLore.Signs[i]; found = true; break; }
+        }
+        if (!found) return;
+        if (!MazeLore.HasRead(def.id)) MazeLore.MarkRead(def.id);
+        MazeAudio.Ui(MazeAudio.Sfx.Pickup, 0.45f);
+        OpenLorePanel("标语 · " + def.line1 + " " + def.line2, def.body,
+            "已读 " + MazeLore.ReadSignCount() + " / " + MazeLore.Signs.Length);
+        signNear = null;
+    }
+
+    void OpenLorePanel(string title, string body, string foot)
+    {
+        loreTitle = title;
+        loreBody = body;
+        loreFoot = foot;
+        lorePanelOpen = true;
+        Time.timeScale = 0f;
+        AudioListener.pause = true;
+        if (player != null) player.SetPaused(true);
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+    }
+
+    void CloseLorePanel()
+    {
+        lorePanelOpen = false;
+        Time.timeScale = 1f;
+        AudioListener.pause = false;
+        if (player != null) player.SetPaused(false);
+        if (IsPlaying)
+        {
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+        }
+    }
+
+    void DrawLorePrompt()
+    {
+        if (!IsPlaying || lorePanelOpen || flowPaused) return;
+        string hint = null;
+        if (noteNear != null) hint = "按 F 拾起笔记";
+        else if (signNear != null) hint = "按 F 细看标语";
+        else if (cabinetNear != null) hint = cabinetNear.PromptText;
+        if (hint == null) return;
+        // 机关更近时 F 归机关，这里再写「按 F 拾起笔记」就是骗人
+        if (hazardNear != null && hazardBestSq < loreBestSq) return;
+
+        float sc = hudScale > 0f ? hudScale : 1f;
+        float w = 250f * sc;
+        float h = 34f * sc;
+        Rect box = new Rect((Screen.width - w) * 0.5f, Screen.height - 176f * sc, w, h);
+        HudBox(box, 8f * sc, new Color(0.03f, 0.05f, 0.055f, 0.82f),
+            new Color(0.46f, 0.86f, 0.72f, 0.40f), Mathf.Max(1f, 1.2f * sc), true);
+        HudText(box, hint, HudStyle(Mathf.RoundToInt(17f * sc), FontStyle.Bold, TextAnchor.MiddleCenter),
+            new Color(0.86f, 0.98f, 0.92f));
+    }
+
+    void DrawLorePanel()
+    {
+        if (!lorePanelOpen || white == null) return;
+        float sc = FlowScale();
+        GUI.color = new Color(0f, 0f, 0f, 0.80f);
+        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), white);
+        GUI.color = Color.white;
+
+        float w = Mathf.Min(Screen.width - 90f * sc, 780f * sc);
+        float h = Mathf.Min(Screen.height - 110f * sc, 640f * sc);
+        Rect panel = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
+        HudBox(panel, 14f * sc, new Color(0.07f, 0.065f, 0.055f, 0.98f),
+            new Color(0.74f, 0.68f, 0.50f, 0.60f), Mathf.Max(1.5f, 1.5f * sc), true);
+
+        Rect paper = new Rect(panel.x + 16f * sc, panel.y + 16f * sc, panel.width - 32f * sc, panel.height - 32f * sc);
+        GUI.color = new Color(0.94f, 0.92f, 0.85f, 0.98f);
+        GUI.DrawTexture(paper, white);
+        GUI.color = Color.white;
+
+        GUIStyle title = HudStyle(Mathf.RoundToInt(28f * sc), FontStyle.Bold, TextAnchor.MiddleLeft);
+        title.normal.textColor = new Color(0.15f, 0.12f, 0.09f);
+        GUI.Label(new Rect(paper.x + 34f * sc, paper.y + 22f * sc, paper.width - 68f * sc, 36f * sc), loreTitle, title);
+
+        GUI.color = new Color(0.32f, 0.27f, 0.20f, 0.45f);
+        GUI.DrawTexture(new Rect(paper.x + 34f * sc, paper.y + 64f * sc, paper.width - 68f * sc, Mathf.Max(1f, 1.5f * sc)), white);
+        GUI.color = Color.white;
+
+        GUIStyle bodyStyle = HudStyle(Mathf.RoundToInt(20f * sc), FontStyle.Normal, TextAnchor.UpperLeft);
+        bodyStyle.wordWrap = true;
+        bodyStyle.clipping = TextClipping.Clip;
+        bodyStyle.normal.textColor = new Color(0.20f, 0.16f, 0.12f);
+        GUI.Label(new Rect(paper.x + 34f * sc, paper.y + 82f * sc,
+            paper.width - 68f * sc, paper.height - 150f * sc), loreBody, bodyStyle);
+
+        GUIStyle foot = HudStyle(Mathf.RoundToInt(15f * sc), FontStyle.Normal, TextAnchor.MiddleLeft);
+        foot.normal.textColor = new Color(0.40f, 0.35f, 0.28f);
+        GUI.Label(new Rect(paper.x + 34f * sc, paper.yMax - 50f * sc, paper.width - 220f * sc, 22f * sc), loreFoot, foot);
+
+        GUIStyle close = HudStyle(Mathf.RoundToInt(15f * sc), FontStyle.Bold, TextAnchor.MiddleRight);
+        close.normal.textColor = new Color(0.30f, 0.25f, 0.19f);
+        GUI.Label(new Rect(paper.x + 200f * sc, paper.yMax - 50f * sc, paper.width - 234f * sc, 22f * sc),
+            "F / Esc 合上", close);
+    }
+
+    List<Vector2Int> PickRoomSpots(int layer, int count)
+    {
+        Physics.SyncTransforms();
+        roomSpotBuffer.Clear();
+        float ground = MazeChaser.FloorY(layer) - MazeChaser.GroundY;
+
+        for (int d = 0; d < GridSpec.Districts.Length; d++)
+        {
+            RectInt r = GridSpec.Districts[d];
+            var bucket = new List<Vector2Int>();
+            for (int x = r.xMin + 2; x <= r.xMax - 3; x++)
+            {
+                for (int y = r.yMin + 2; y <= r.yMax - 3; y++)
+                {
+                    if (GridSpec.IsCorridorCell(x, y)) continue;
+                    Vector3 w = MazeChaser.CellCenter(layer, x, y);
+                    w.y = ground;
+                    if (Vector3.Distance(w, startPos) < 8f) continue;
+                    if (NearDoor(w, 2.8f)) continue;
+                    if (GridSpec.InStairZone(w, 0.5f)) continue;
+                    if (layer < 2 && GridSpec.InAtriumVoid(w, 0.5f)) continue;
+                    if (!FloorIsClear(w, ground)) continue;
+                    bucket.Add(new Vector2Int(x, y));
+                }
+            }
+            if (bucket.Count > 0)
+                roomSpotBuffer.Add(bucket[Random.Range(0, bucket.Count)]);
+        }
+
+        for (int i = 0; i < roomSpotBuffer.Count; i++)
+        {
+            int j = Random.Range(i, roomSpotBuffer.Count);
+            Vector2Int t = roomSpotBuffer[i];
+            roomSpotBuffer[i] = roomSpotBuffer[j];
+            roomSpotBuffer[j] = t;
+        }
+        if (roomSpotBuffer.Count > count)
+            roomSpotBuffer.RemoveRange(count, roomSpotBuffer.Count - count);
+        return roomSpotBuffer;
+    }
+
+    bool FloorIsClear(Vector3 world, float ground)
+    {
+        RaycastHit hit;
+        if (!Physics.Raycast(new Vector3(world.x, ground + 2.0f, world.z), Vector3.down,
+                out hit, 2.4f, ~0, QueryTriggerInteraction.Ignore)) return false;
+        if (hit.point.y < ground - 0.05f) return false;
+        if (hit.point.y > ground + 0.35f) return false;
+        return true;
+    }
+
     void BuildItems()
     {
         if (itemRoot != null) Destroy(itemRoot.gameObject);
-        itemRoot = null;
         items.Clear();
-        GameObject root = new GameObject("Items");
-        itemRoot = root.transform;
+        itemCounts = new int[3];
+        itemsUsed = 0;
+        var rootGo = new GameObject("Items");
+        itemRoot = rootGo.transform;
+        itemRoot.SetParent(transform, false);
 
-        int[] xs = { 5, 35, 5, 35, 5, 20 };
-        int[] ys = { 5, 5, 20, 20, 35, 35 };
         for (int layer = 0; layer < 3; layer++)
         {
-            // 爆闪已改成手电自带，地图上只放门楔和诱饵：各 3 个，保持每层 6 个。
-            for (int i = 0; i < 6; i++)
+            var spots = PickRoomSpots(layer, 6);
+            for (int i = 0; i < spots.Count; i++)
             {
                 MazeItemKind kind = (i % 2 == 0) ? MazeItemKind.Wedge : MazeItemKind.Decoy;
-                items.Add(MazeItemPickup.Create(itemRoot, kind, layer, xs[i], ys[i], i));
+                items.Add(MazeItemPickup.Create(itemRoot, kind, layer, spots[i].x, spots[i].y, i));
             }
         }
         Debug.Log("[Items] built " + items.Count);
+    }
+
+    // 每层挑 4 个道具塞进随机柜子，柜门关着时捡不到；总 18 个里藏 12 个，留 6 个在地上。
+    void HideItemsInCabinets()
+    {
+        if (items.Count == 0 || MazeCabinet.All.Count == 0) return;
+        int hidden = 0;
+        for (int layer = 0; layer < 3; layer++)
+        {
+            var pool = new List<MazeCabinet>();
+            for (int i = 0; i < MazeCabinet.All.Count; i++)
+            {
+                MazeCabinet c = MazeCabinet.All[i];
+                if (c != null && c.Layer == layer) pool.Add(c);
+            }
+            if (pool.Count == 0) continue;
+
+            for (int i = pool.Count - 1; i > 0; i--)
+            {
+                int j = Random.Range(0, i + 1);
+                MazeCabinet tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
+            }
+
+            int want = 4;
+            int picked = 0;
+            for (int ci = 0; ci < pool.Count && picked < want; ci++)
+            {
+                MazeItemPickup it = null;
+                for (int k = 0; k < items.Count; k++)
+                {
+                    MazeItemPickup cand = items[k];
+                    if (cand != null && cand.Layer == layer && cand.Cabinet == null) { it = cand; break; }
+                }
+                if (it == null) break;
+
+                it.transform.SetParent(pool[ci].transform, false);
+                it.transform.localPosition = new Vector3(0f, 0.045f, -0.02f);
+                it.transform.localRotation = Quaternion.identity;
+                it.Cabinet = pool[ci];
+                pool[ci].SetHasLoot(true);
+                picked++;
+                hidden++;
+            }
+        }
+        Debug.Log("[Items] hidden in cabinets " + hidden);
     }
 
     void UpdateItems(float dt)
@@ -1929,10 +2435,12 @@ Vector3 PickSpawnCell()
         {
             MazeItemPickup it = items[i];
             if (it == null) { items.RemoveAt(i); continue; }
+            if (it.Cabinet != null && it.Cabinet.Open01 < 0.5f) continue;
             Vector3 d = it.transform.position - pp;
             if (d.sqrMagnitude > 6.76f) continue;
             if (Mathf.Abs(d.y) > 2.2f) continue;
             itemCounts[(int)it.Kind]++;
+            MazeAudio.Ui(MazeAudio.Sfx.Pickup, 0.6f);
             ShowSkillToast("拾取 · " + MazeItemName(it.Kind), 1.2f);
             items.RemoveAt(i);
             Destroy(it.gameObject);
@@ -1963,14 +2471,15 @@ Vector3 PickSpawnCell()
 
         if (itemCounts[(int)kind] <= 0)
         {
+            MazeAudio.Ui(MazeAudio.Sfx.Deny, 0.55f);
             ShowSkillToast("没有" + MazeItemName(kind), 1f);
             return;
         }
 
         if (kind == MazeItemKind.Wedge)
         {
-            if (doorNear == null) { ShowSkillToast("要站在门边才能用门楔", 1.2f); return; }
-            if (doorNear.IsJammed) { ShowSkillToast("这扇门已经被卡住了", 1.2f); return; }
+            if (doorNear == null) { MazeAudio.Ui(MazeAudio.Sfx.Deny, 0.5f); ShowSkillToast("要站在门边才能用门楔", 1.2f); return; }
+            if (doorNear.IsJammed) { MazeAudio.Ui(MazeAudio.Sfx.Deny, 0.5f); ShowSkillToast("这扇门已经被卡住了", 1.2f); return; }
         }
 
         itemCounts[(int)kind]--;
@@ -1979,6 +2488,7 @@ Vector3 PickSpawnCell()
         if (kind == MazeItemKind.Wedge)
         {
             doorNear.Jam(wedgeSeconds);
+            MazeAudio.At(MazeAudio.Sfx.TrapArm, doorNear.FocusPoint, 0.9f);
             ShowSkillToast("门楔 · 门被卡住 " + wedgeSeconds.ToString("0") + " 秒", 1.4f);
         }
         else
@@ -1999,6 +2509,7 @@ Vector3 PickSpawnCell()
                 n++;
             }
             MazeDecoy.Spawn(noisePos + Vector3.up * 0.9f);
+            MazeAudio.At(MazeAudio.Sfx.ItemUse, noisePos + Vector3.up * 0.9f, 0.8f);
             skillFlash = 0.25f;
             ShowSkillToast("诱饵 · 响声引向 5 米外" + (n > 0 ? "（" + n + " 只听见）" : ""), 1.4f);
         }
@@ -2009,16 +2520,19 @@ Vector3 PickSpawnCell()
         MazeFlashlight flash = player.GetComponent<MazeFlashlight>();
         if (flash == null)
         {
+            MazeAudio.Ui(MazeAudio.Sfx.Deny, 0.5f);
             ShowSkillToast("手电不见了", 1f);
             return;
         }
         if (flash.FlashCooldown01 > 0f)
         {
+            MazeAudio.Ui(MazeAudio.Sfx.Deny, 0.5f);
             ShowSkillToast("爆闪冷却中 " + (flash.FlashCooldown01 * flash.flashCooldown).ToString("0.0") + "s", 1f);
             return;
         }
         if (!flash.FlashReady)
         {
+            MazeAudio.Ui(MazeAudio.Sfx.Deny, 0.5f);
             ShowSkillToast("电量不足，爆闪要 " + Mathf.RoundToInt(flash.flashCost) + "%", 1.3f);
             return;
         }
@@ -2051,6 +2565,7 @@ Vector3 PickSpawnCell()
     void BuildPowerLamps()
     {
         lampHoodLitMat = MakeGateMaterial(new Color(0.55f, 0.52f, 0.42f), new Color(0.95f, 0.82f, 0.52f));
+        lampStemMat = MakeGateMaterial(new Color(0.22f, 0.22f, 0.20f), Color.black);
         const int lampsPerLayer = 22;
         for (int layer = 0; layer < 3; layer++)
         {
@@ -2138,6 +2653,21 @@ Vector3 PickSpawnCell()
                 Renderer hr = hood.GetComponent<Renderer>();
                 hr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 hr.receiveShadows = false;
+
+                // 吊杆：灯罩顶到本层天花板，别再让灯罩凭空悬着。
+                float stemTop = MazeChaser.FloorY(layer) + 3.90f;
+                float stemBot = p.y + 0.17f;
+                float stemH = Mathf.Max(0.05f, stemTop - stemBot);
+                GameObject stem = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                stem.name = "HoodStem";
+                stem.transform.SetParent(lampGo.transform, false);
+                stem.transform.localPosition = new Vector3(0f, (stemTop + stemBot) * 0.5f - p.y, 0f);
+                stem.transform.localScale = new Vector3(0.055f, stemH, 0.055f);
+                Destroy(stem.GetComponent<Collider>());
+                Renderer sr = stem.GetComponent<Renderer>();
+                sr.sharedMaterial = lampStemMat;
+                sr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                sr.receiveShadows = false;
 
                 power.AddLamp(lamp, hr, lampHoodLitMat);
             }
@@ -2301,11 +2831,11 @@ Vector3 PickSpawnCell()
         // F2 两个边梯井：封三边，楼梯进出的那一边留空。
         // 边梯井护栏：NW 井在 x4..6/z10..16（北侧 z10 是梯口，留空）、SE 井在 x76..78/z70..76（北侧 z70 是梯口，留空）
         // 双跑井口：NW 洞 x4..8 / z10..14，F2 出口在南侧 z14；SE 洞 x73..77 / z70..74，F2 出口在北侧 z70。
-        RailSeg(root.transform, metal, "F2_WellNW_N", 4f, 8f, 10f, 10f, 4.2f);
-        RailSeg(root.transform, metal, "F2_WellNW_E", 8f, 8f, 10f, 14f, 4.2f);
-        RailSeg(root.transform, metal, "F2_WellSE_S", 73f, 77f, 74f, 74f, 4.2f);
-        RailSeg(root.transform, metal, "F2_WellSE_E", 77f, 77f, 70f, 74f, 4.2f);
-        RailSeg(root.transform, metal, "F2_WellSE_W", 73f, 73f, 70f, 74f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellNW_N", 4f, 8f, 9.4f, 9.4f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellNW_E", 8f, 8f, 9.4f, 14.6f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellSE_S", 73f, 77f, 74.8f, 74.8f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellSE_E", 77f, 77f, 69.4f, 74.8f, 4.2f);
+        RailSeg(root.transform, metal, "F2_WellSE_W", 73f, 73f, 69.4f, 74.8f, 4.2f);
 
         Debug.Log("[Rails] 护栏就位 · 中庭挑空 2 层 + 边梯井 2 处");
     }
@@ -2377,6 +2907,9 @@ Vector3 PickSpawnCell()
                 if (Vector3.Distance(p, exitPos) < 10f) continue;
                 if (Vector3.Distance(p, generatorPos) < 10f) continue;
                 if (NearDoor(p, 5f)) continue;
+                if (GridSpec.IsCorridorCell(x, y)) continue;
+                if (GridSpec.InStairZone(p, 1.2f)) continue;
+                if (layer < 2 && GridSpec.InAtriumVoid(p, 1.0f)) continue;
 
                 bool close = false;
                 for (int k = 0; k < fuels.Count; k++)
@@ -2395,14 +2928,18 @@ Vector3 PickSpawnCell()
             if (bestX < 0)
             {
                 // 兜底：宁可离得近，也绝不刷到走不到的地方。
-                for (int i = 0; i < 800 && bestX < 0; i++)
+                for (int i = 0; i < 1600 && bestX < 0; i++)
                 {
                     int layer = Random.Range(0, maxLayer);
                     int x = Random.Range(3, gridW - 3);
                     int y = Random.Range(3, gridH - 3);
                     if (!MazeChaser.IsOpenCell(layer, x, y)) continue;
                     if (MazeChaser.DistanceSteps(layer, x, y) < 0) continue;
-                    if (NearDoor(MazeChaser.CellCenter(layer, x, y), 5f)) continue;
+                    Vector3 fb = MazeChaser.CellCenter(layer, x, y);
+                    if (NearDoor(fb, 5f)) continue;
+                    if (GridSpec.IsCorridorCell(x, y)) continue;
+                    if (GridSpec.InStairZone(fb, 1.2f)) continue;
+                    if (layer < 2 && GridSpec.InAtriumVoid(fb, 1.0f)) continue;
                     bestX = x; bestY = y; bestLayer = layer;
                 }
             }
@@ -2418,6 +2955,8 @@ Vector3 PickSpawnCell()
     {
         powerTimer = PowerDuration;
         ApplyPowerState(true, true);
+        MazeAudio.At(MazeAudio.Sfx.Generator, generatorPos + Vector3.up * 0.8f, 1f);
+        MazeAudio.Ui(MazeAudio.Sfx.PowerOn, 0.8f);
         Debug.Log("[Power] 发电机启动 · 已用 " + fuelUsed + "/2 桶");
     }
 
@@ -2501,17 +3040,19 @@ Vector3 PickSpawnCell()
             if (d2 < best && Mathf.Abs(fp.y - pp.y) < 1.9f) { best = d2; nearFuel = f; }
         }
 
-        bool fFree = !doorFocus && trapNear == null;
+        bool fFree = !doorFocus && trapNear == null && !loreFocus;
 
         if (nearFuel != null && fFree && Input.GetKeyDown(KeyCode.F))
         {
             if (fuelCarried > 0)
             {
+                MazeAudio.Ui(MazeAudio.Sfx.Deny, 0.5f);
                 ShowSkillToast("身上已经有一桶了", 1.3f);
             }
             else
             {
                 fuelCarried = 1;
+                MazeAudio.At(MazeAudio.Sfx.Fuel, nearFuel.transform.position + Vector3.up * 0.3f, 0.85f);
                 ShowSkillToast("拾取 · 发电机燃料（一次只能带一桶）", 1.7f);
                 fuels.Remove(nearFuel);
                 Destroy(nearFuel.gameObject);
@@ -2538,7 +3079,10 @@ Vector3 PickSpawnCell()
         }
 
         if (nearGenerator && !powerOn && fuelUsed < 2 && fuelCarried == 0 && Input.GetKeyDown(KeyCode.F) && fFree)
+        {
+            MazeAudio.Ui(MazeAudio.Sfx.Deny, 0.5f);
             ShowSkillToast("需要一桶燃料才能启动", 1.5f);
+        }
     }
 
     void DrawItemBar(float s)
@@ -2791,7 +3335,7 @@ Vector3 PickSpawnCell()
 
         // 长按 F 上膛；E 已经是护盾技能，不再兼作陷阱键。门口优先把 F 留给门。
         bool canArm = trapNear != null && trapNear.State == MazeTrap.TrapState.Inactive;
-        bool holdF = Input.GetKey(KeyCode.F) && !doorFocus;
+        bool holdF = Input.GetKey(KeyCode.F) && !doorFocus && !loreFocus;
         bool holdTrap = holdF;
         if (canArm)
         {
@@ -2801,6 +3345,7 @@ Vector3 PickSpawnCell()
                 if (trapHoldTimer >= trapArmHoldSeconds)
                 {
                     trapNear.Arm();
+                    MazeAudio.At(MazeAudio.Sfx.TrapArm, trapNear.Pos, 0.9f);
                     if (player != null) player.TrapArmSnap();
                     trapHoldTimer = 0f;
                     ArmTrapNoise(trapNear.Pos);
@@ -2939,6 +3484,12 @@ Vector3 PickSpawnCell()
             chosen.Add(pick);
             MazeChaser ch = MazeChaser.Spawn(chaserRoot, pick, player.transform, this);
             ch.moveSpeed = chaserSpeed;
+            if (chaserBrainV2)
+            {
+                ChaserBrain brain = ch.gameObject.AddComponent<ChaserBrain>();
+                brain.Init(ch, this);
+                ch.BindBrain(brain);
+            }
             chasers.Add(ch);
         }
     }
@@ -2991,6 +3542,9 @@ Vector3 PickSpawnCell()
         {
             MazeChaser c = chasers[i];
             if (c == null || c.IsStunned || c.IsAttacking) continue;
+            // V2：没进入追击/起手就不存在“贴身自动起刀”，背后接近不会触发攻击。
+            // V2 的伤害结算改由 ChaserBrain 在招式落点自己做（统一走扇形+高差+视线），这里整只跳过。
+            if (c.UseBrainV2 && c.Brain != null) continue;
             Vector3 cp = c.transform.position;
             float dx = cp.x - pp.x;
             float dz = cp.z - pp.z;
@@ -3016,22 +3570,53 @@ Vector3 PickSpawnCell()
 
         if (shieldArmed)
         {
-            shieldArmed = false;
-            shieldTimer = 0f;
-            shieldFlash = 0.55f;
-
-            Vector3 push = player.transform.position - chaser.transform.position;
-            push.y = 0f;
-            if (push.sqrMagnitude < 0.0001f) push = -player.transform.forward;
-            push.Normalize();
-            player.Knockback(push, knockbackDistance * 0.8f);
-            player.TriggerShake(0.35f, 0.2f);
-            chaser.Stun(shieldStunSeconds, push);
-            ShowSkillToast("护盾挡下了这一刀", 1.2f);
+            TryShieldBlock(chaser);
             return;
         }
 
         HurtPlayer(chaser);
+    }
+
+    /// <summary>
+    /// V2 招式命中：范围/扇形/高差/视线已由 ChaserBrain 结算过，这里只做伤害与护盾反馈。
+    /// kind 目前只用于反馈文案，后续可接不同前摇命中音。
+    /// </summary>
+    public MazeAudio Audio { get { return mazeAudio; } }
+
+    /// <summary>追猎者音效：出刀风、发现玩家的低吼、被打断的刮地。</summary>
+    public void PlayChaserCue(Vector3 pos, MazeAudio.ChaserCue cue)
+    {
+        if (mazeAudio != null) mazeAudio.PlayChaserCue(pos, cue);
+    }
+
+    public void OnChaserAttackHit(MazeChaser chaser, ChaserAttackKind kind)
+    {
+        if (!IsPlaying || chaser == null || player == null) return;
+        if (invulnTimer > 0f) return;
+        if (shieldArmed)
+        {
+            TryShieldBlock(chaser);
+            return;
+        }
+        HurtPlayer(chaser);
+    }
+
+    bool TryShieldBlock(MazeChaser chaser)
+    {
+        if (!shieldArmed) return false;
+        shieldArmed = false;
+        shieldTimer = 0f;
+        shieldFlash = 0.55f;
+
+        Vector3 push = player.transform.position - chaser.transform.position;
+        push.y = 0f;
+        if (push.sqrMagnitude < 0.0001f) push = -player.transform.forward;
+        push.Normalize();
+        player.Knockback(push, knockbackDistance * 0.8f);
+        player.TriggerShake(0.35f, 0.2f);
+        chaser.Stun(shieldStunSeconds, push);
+        ShowSkillToast("护盾挡下了这一刀", 1.2f);
+        return true;
     }
 
     void HurtPlayer(MazeChaser chaser)
@@ -3131,32 +3716,34 @@ Vector3 PickSpawnCell()
         if (!AbilityFull)
         {
             int need = Mathf.Max(1, Mathf.CeilToInt((1f - abilityCharge01) * Mathf.Max(1, abilityCharges)));
+            MazeAudio.Ui(MazeAudio.Sfx.Deny, 0.5f);
             ShowSkillToast("能量不足 · 还需 " + need + " 枚电池", 1.1f);
             return;
         }
 
         if (idx == 1)
         {
-            if (player.IsStaminaLocked) { ShowSkillToast("体力锁定中，不必重复", 1f); return; }
+            if (player.IsStaminaLocked) { MazeAudio.Ui(MazeAudio.Sfx.Deny, 0.5f); ShowSkillToast("体力锁定中，不必重复", 1f); return; }
             player.ActivateStaminaLock(skillStaminaLockSeconds);
             ShowSkillToast("技能1 · 体力全满并锁定 " + skillStaminaLockSeconds.ToString("0") + " 秒", 1.8f);
         }
         else if (idx == 2)
         {
-            if (shieldArmed) { ShowSkillToast("护盾已在身上", 1f); return; }
+            if (shieldArmed) { MazeAudio.Ui(MazeAudio.Sfx.Deny, 0.5f); ShowSkillToast("护盾已在身上", 1f); return; }
             shieldArmed = true;
             shieldTimer = skillShieldSeconds;
             ShowSkillToast("技能2 · 护盾 " + skillShieldSeconds.ToString("0") + " 秒，挡下一次攻击", 1.8f);
         }
         else if (idx == 3)
         {
-            if (player.IsSilent) { ShowSkillToast("无声中，不必重复", 1f); return; }
+            if (player.IsSilent) { MazeAudio.Ui(MazeAudio.Sfx.Deny, 0.5f); ShowSkillToast("无声中，不必重复", 1f); return; }
             player.ActivateSilence(skillSilenceSeconds);
             skillFlash = 0.35f;
             ShowSkillToast("技能3 · 无声 " + skillSilenceSeconds.ToString("0") + " 秒，所有动作都不会出声", 2f);
         }
         else return;
 
+        MazeAudio.Ui(MazeAudio.Sfx.Skill, 0.8f);
         abilityCharge01 = 0f;
     }
 
@@ -3179,11 +3766,18 @@ Vector3 PickSpawnCell()
     }
 
     // ===== 密钥 =====
+    // 钥匙只落房间里：桌面（这些道具的顶层渲染器名）或柜子里。
+    static readonly string[] KeyTableNames =
+    {
+        "DeskTop", "CounterTop", "NurseTop", "ORTable", "MorgueTable", "Gurney", "ICUMat", "ExamBedTop", "LabBench"
+    };
+
     void BuildKeys(Vector3 spawnPos)
     {
         if (keyRoot != null) Destroy(keyRoot.gameObject);
         keyRoot = null;
         keys.Clear();
+        keyCabinet.Clear();
         keysCollected = 0;
         keyWakeDone = false;
         keyLockToastCd = 0f;
@@ -3221,10 +3815,98 @@ Vector3 PickSpawnCell()
 
         Vector2Int a = route[i30];
         Vector2Int b = route[i70];
-        SpawnKeyAt(a.x, a.y, "Key_A");
-        SpawnKeyAt(b.x, b.y, "Key_B");
+
+        // 第一把放主路线 30% 附近的房间桌面；第二把放 70% 附近的柜子里，找不到柜子才退回桌面。
+        Vector3 spot;
+        bool aOnTable = TryTableSpot(a, spawnPos, 12f, 0f, out spot);
+        if (aOnTable) SpawnKeyAtWorld(spot, "Key_A");
+        else SpawnKeyAt(a.x, a.y, "Key_A");
+
+        MazeCabinet cab = FindKeyCabinet(b, spawnPos, 12f, 12f);
+        if (cab != null)
+        {
+            cab.SetHasLoot(true);
+            Transform kb = SpawnKeyAtWorld(cab.transform.TransformPoint(new Vector3(0f, 0.10f, 0.02f)), "Key_B");
+            if (kb != null) keyCabinet[kb] = cab;
+        }
+        else
+        {
+            bool bOnTable = TryTableSpot(b, spawnPos, 12f, 3f, out spot);
+            if (bOnTable) SpawnKeyAtWorld(spot, "Key_B");
+            else SpawnKeyAt(b.x, b.y, "Key_B");
+        }
+
         Debug.Log("[Keys] 生成 " + keys.Count + " 把 · 主路线 " + route.Count + " 格 · A("
-            + a.x + "," + a.y + ") B(" + b.x + "," + b.y + ")");
+            + a.x + "," + a.y + ")" + (aOnTable ? " 桌面" : " 地面")
+            + " · B(" + b.x + "," + b.y + ")" + (cab != null ? " 柜内" : " 桌面/地面"));
+    }
+
+    // 在路线点附近找一张 F1 桌面，把钥匙摆在台面中心上方一点。
+    bool TryTableSpot(Vector2Int nearCell, Vector3 spawnPos, float minSpawnDist, float minKeyDist, out Vector3 spot)
+    {
+        spot = Vector3.zero;
+        if (propsRoot == null) return false;
+
+        Vector3 target = CellCenter(nearCell.x, nearCell.y);
+        float ground = MazeChaser.FloorY(0) - MazeChaser.GroundY;
+        Renderer[] rs = propsRoot.GetComponentsInChildren<Renderer>(true);
+        float best = float.MaxValue;
+        bool found = false;
+        for (int i = 0; i < rs.Length; i++)
+        {
+            Renderer r = rs[i];
+            if (r == null || !IsKeyTableName(r.name)) continue;
+            Bounds bd = r.bounds;
+            if (bd.size.x < 0.4f || bd.size.z < 0.3f) continue;
+            if (Mathf.Abs(bd.center.y - ground) > 2.6f) continue;   // 只取 F1 的桌面
+            Vector3 p = new Vector3(bd.center.x, bd.max.y + 0.07f, bd.center.z);
+            if (Vector3.Distance(p, spawnPos) < minSpawnDist) continue;
+            if (GridSpec.InStairZone(p, 1.0f)) continue;
+
+            bool tooClose = false;
+            if (minKeyDist > 0f)
+            {
+                for (int k = 0; k < keys.Count; k++)
+                {
+                    if (keys[k] == null) continue;
+                    Vector3 dk = keys[k].position - p;
+                    if (dk.x * dk.x + dk.z * dk.z < minKeyDist * minKeyDist) { tooClose = true; break; }
+                }
+            }
+            if (tooClose) continue;
+
+            float dx = p.x - target.x;
+            float dz = p.z - target.z;
+            float d = dx * dx + dz * dz;
+            if (d < best) { best = d; spot = p; found = true; }
+        }
+        return found;
+    }
+
+    bool IsKeyTableName(string n)
+    {
+        for (int i = 0; i < KeyTableNames.Length; i++)
+            if (n == KeyTableNames[i]) return true;
+        return false;
+    }
+
+    // 在路线点附近挑一个 F1 柜子；离出生点太近的不要，免得开局就翻到。
+    MazeCabinet FindKeyCabinet(Vector2Int nearCell, Vector3 spawnPos, float minSpawnDist, float maxDist)
+    {
+        Vector3 target = CellCenter(nearCell.x, nearCell.y);
+        MazeCabinet best = null;
+        float bestSq = maxDist * maxDist;
+        for (int i = 0; i < MazeCabinet.All.Count; i++)
+        {
+            MazeCabinet c = MazeCabinet.All[i];
+            if (c == null || c.Layer != 0) continue;
+            if (Vector3.Distance(c.transform.position, spawnPos) < minSpawnDist) continue;
+            float dx = c.transform.position.x - target.x;
+            float dz = c.transform.position.z - target.z;
+            float sq = dx * dx + dz * dz;
+            if (sq < bestSq) { bestSq = sq; best = c; }
+        }
+        return best;
     }
 
     List<Vector2Int> BuildMainRoute(Vector3 spawnPos)
@@ -3262,8 +3944,12 @@ Vector3 PickSpawnCell()
     void SpawnKeyAt(int x, int y, string keyName)
     {
         Vector3 p = CellCenter(x, y);
-        p.y = 0.78f;
+        p.y = 0.14f;
+        SpawnKeyAtWorld(p, keyName);
+    }
 
+    Transform SpawnKeyAtWorld(Vector3 p, string keyName)
+    {
         GameObject key = new GameObject(keyName);
         key.transform.SetParent(keyRoot, false);
         key.transform.position = p;
@@ -3296,6 +3982,7 @@ Vector3 PickSpawnCell()
         tooth.GetComponent<Renderer>().sharedMaterial = keyMaterial;
 
         keys.Add(key.transform);
+        return key.transform;
     }
 
     void WakeChasersFromKey(Vector3 pos)
@@ -3329,7 +4016,8 @@ Vector3 PickSpawnCell()
         int exitX = 0, exitY = 0;
         MazeChaser.WorldToCell(exitPos, out exitX, out exitY);
 
-        // 候选格：可走、别贴着出口、别踩在出生点上
+        // 候选格：可走、别贴着出口、别踩在出生点上；楼梯/梯井/门口/中庭挑空一律不刷，
+        // 否则电池会卡进台阶、悬在挑空里或堵在门洞中间。
         List<int> candidates = new List<int>();
         for (int x = 1; x < w - 1; x++)
         {
@@ -3338,6 +4026,10 @@ Vector3 PickSpawnCell()
                 if (!open[x, y]) continue;
                 if (Mathf.Abs(x - exitX) + Mathf.Abs(y - exitY) < 4) continue;
                 if (Mathf.Abs(x - spawnX) + Mathf.Abs(y - spawnY) <= 1) continue;
+                Vector3 cp = CellCenter(x, y);
+                if (GridSpec.InStairZone(cp, 1.2f)) continue;
+                if (GridSpec.InAtriumVoid(cp, 0.8f)) continue;
+                if (NearDoor(cp, 2.4f)) continue;
                 candidates.Add(x * h + y);
             }
         }
@@ -3392,7 +4084,7 @@ Vector3 PickSpawnCell()
         {
             int id = chosen[i];
             Vector3 p = CellCenter(id / h, id % h);
-            p.y = 0.75f;
+            p.y = 0.32f;
             SpawnCoinAt(p);
         }
     }
@@ -3615,6 +4307,8 @@ Vector3 PickSpawnCell()
         {
             Vector2Int c = cells[i];
             if (comp[c.x, c.y] != stairComp) continue;
+            // 空中方块修复：楼顶电池不能落进中庭挑空区，否则悬在 F1 上方 4.5m 处
+            if (GridSpec.InAtriumVoid(CellCenter(c.x, c.y), 0.5f)) continue;
             int d = Mathf.Abs(c.x - bestWall.x) + Mathf.Abs(c.y - bestWall.y);
             if (d >= 2) roofSpots.Add(c);
         }
@@ -3702,6 +4396,8 @@ Vector3 PickSpawnCell()
 
     void Update()
     {
+        if (HandleFlowInput()) return;
+
         if (pickupFlash > 0f) pickupFlash -= Time.deltaTime;
         if (hitFlash > 0f) hitFlash -= Time.deltaTime;
         if (heartShake > 0f) heartShake -= Time.deltaTime;
@@ -3713,20 +4409,17 @@ Vector3 PickSpawnCell()
         UpdatePlayerTint();
         AnimateExitFx();
 
-        if (Input.GetKeyDown(KeyCode.Backspace))
-        {
-            StartNewGame();
-            return;
-        }
-
-
         if (!IsPlaying)
         {
             if (player != null) player.SetTrapInteracting(false);
             return;
         }
 
-        if (Input.GetKeyDown(KeyCode.M)) showBigMap = !showBigMap;
+        UpdateTutorial(Time.deltaTime);
+        UpdateLoreFocus();
+        if (lorePanelOpen) return;
+
+        if (Input.GetKeyDown(KeyCode.M)) { showBigMap = !showBigMap; MazeAudio.Ui(MazeAudio.Sfx.ItemUse, 0.4f); }
 
         if (Input.GetKeyDown(KeyCode.Q)) TryUseSkill(1);
         if (Input.GetKeyDown(KeyCode.E)) TryUseSkill(2);
@@ -3744,6 +4437,7 @@ Vector3 PickSpawnCell()
         }
         UpdateTraps();
         UpdateHazards();
+        UpdateInteract();
         UpdateItems(Time.deltaTime);
         UpdatePowerSystem(Time.deltaTime);
 
@@ -3768,10 +4462,6 @@ Vector3 PickSpawnCell()
             Transform c = coins[i];
             if (c == null) { coins.RemoveAt(i); continue; }
             c.Rotate(0f, 140f * Time.deltaTime, 0f, Space.World);
-            float baseY = c.name == "Battery_Roof" ? RoofBatteryY : 0.75f;
-            float bob = baseY + Mathf.Sin(Time.time * 2.2f + i) * 0.12f;
-            Vector3 p = c.position;
-            c.position = new Vector3(p.x, bob, p.z);
         }
 
         for (int i = keys.Count - 1; i >= 0; i--)
@@ -3779,8 +4469,6 @@ Vector3 PickSpawnCell()
             Transform k = keys[i];
             if (k == null) { keys.RemoveAt(i); continue; }
             k.Rotate(0f, 90f * Time.deltaTime, 0f, Space.World);
-            Vector3 kp = k.position;
-            k.position = new Vector3(kp.x, 0.78f + Mathf.Sin(Time.time * 2.6f + i * 1.7f) * 0.10f, kp.z);
         }
 
         if (player != null)
@@ -3804,8 +4492,10 @@ Vector3 PickSpawnCell()
                     {
                         MazeFlashlight flash = player.GetComponent<MazeFlashlight>();
                         if (flash != null) flash.AddCharge(35f);
+                        batteryCollected++;
                     }
                     abilityCharge01 = Mathf.Min(1f, abilityCharge01 + 1f / Mathf.Max(1, abilityCharges));
+                    MazeAudio.At(MazeAudio.Sfx.Battery, cp + Vector3.up * 0.2f, 0.8f);
                     pickupFlash = 0.8f;
                 }
             }
@@ -3814,6 +4504,8 @@ Vector3 PickSpawnCell()
             {
                 Transform k = keys[i];
                 if (k == null) { keys.RemoveAt(i); continue; }
+                MazeCabinet kc;
+                if (keyCabinet.TryGetValue(k, out kc) && kc != null && kc.Open01 < 0.5f) continue;  // 柜子没开，摸不到
                 Vector3 kp = k.position;
                 float dx = kp.x - pp.x;
                 float dz = kp.z - pp.z;
@@ -3822,8 +4514,10 @@ Vector3 PickSpawnCell()
                 {
                     Vector3 keyPos = kp;
                     keys.RemoveAt(i);
+                    keyCabinet.Remove(k);
                     Destroy(k.gameObject);
                     keysCollected++;
+                    MazeAudio.At(MazeAudio.Sfx.Key, keyPos + Vector3.up * 0.2f, 0.9f);
                     pickupFlash = 0.8f;
                     if (keysCollected == 1 && !keyWakeDone)
                     {
@@ -3855,6 +4549,7 @@ Vector3 PickSpawnCell()
                     if (keyLockToastCd <= 0f)
                     {
                         keyLockToastCd = 3f;
+                        MazeAudio.Ui(MazeAudio.Sfx.Locked, 0.65f);
                         ShowSkillToast("门锁着 · 还差 " + (KeysNeeded - keysCollected) + " 把", 1.8f);
                     }
                 }
@@ -3862,6 +4557,7 @@ Vector3 PickSpawnCell()
                 {
                     IsPlaying = false;
                     HasWon = true;
+                    MazeAudio.Ui(MazeAudio.Sfx.Win, 1f);
                     player.controllable = false;
                     return;
                 }
@@ -4449,36 +5145,6 @@ Vector3 PickSpawnCell()
         HudText(r, line, hudCenterStyle, accent);
     }
 
-    void DrawResultPanel()
-    {
-        if (!HasLost && !HasWon) return;
-        float s = hudScale;
-        GUI.color = new Color(0f, 0f, 0f, 0.62f);
-        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), white);
-        GUI.color = Color.white;
-
-        float w = 560f * s, h = 300f * s;
-        Rect panel = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
-        Color accent = HasWon ? new Color(0.45f, 1f, 0.60f) : new Color(1f, 0.42f, 0.36f);
-        HudBox(panel, 18f * s, new Color(0.02f, 0.04f, 0.06f, 0.94f), new Color(accent.r, accent.g, accent.b, 0.55f), Mathf.Max(2f, 2f * s), true);
-
-        GUIStyle big = HudStyle(Mathf.RoundToInt(44f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
-        GUIStyle mid = HudStyle(Mathf.RoundToInt(22f * s), FontStyle.Normal, TextAnchor.MiddleCenter);
-        GUIStyle hint = HudStyle(Mathf.RoundToInt(20f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
-
-        string title = HasWon ? "逃出来了" : "被追猎者抓住了";
-        HudText(new Rect(panel.x, panel.y + 30f * s, panel.width, 60f * s), title, big, accent);
-
-        int sec = Mathf.Max(0, Mathf.FloorToInt(Elapsed));
-        string t = string.Format("{0}:{1:00}", sec / 60, sec % 60);
-        HudText(new Rect(panel.x, panel.y + 108f * s, panel.width, 32f * s),
-            "存活 " + t + "　·　抵达 " + FloorLabel(PlayerLayer()), mid, new Color(0.92f, 0.95f, 0.98f));
-        HudText(new Rect(panel.x, panel.y + 148f * s, panel.width, 32f * s),
-            "道具 " + itemsUsed + " 次　·　机关 " + hazardsUsed + " 次　·　剩余生命 " + Hearts, mid, new Color(0.78f, 0.84f, 0.88f));
-        HudText(new Rect(panel.x, panel.y + 212f * s, panel.width, 40f * s),
-            "按 Backspace " + (HasWon ? "再来一局" : "重新开始"), hint, new Color(1f, 0.86f, 0.55f));
-    }
-
     void DrawHudV41()
     {
         float s = Mathf.Clamp(Mathf.Min(Screen.width / 1920f, Screen.height / 1080f), 0.5f, 2f);
@@ -4816,6 +5482,10 @@ Vector3 PickSpawnCell()
             smallStyle.alignment = TextAnchor.MiddleLeft;
         }
 
-        DrawResultPanel();
+        DrawLorePrompt();
+        DrawTutorialOverlay();
+        if (flowPaused) DrawPausePanel();
+        if (lorePanelOpen) DrawLorePanel();
+        DrawFlowResultPanel();
     }
 }

@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 /// <summary>第 7 步：消耗道具。摆在 F1/F2/B1 的房间里，走近自动拾取，按 2/3 使用；1 键爆闪由手电自带。</summary>
 public enum MazeItemKind
@@ -13,6 +13,7 @@ public class MazeItemPickup : MonoBehaviour
 {
     public MazeItemKind Kind;
     public int Layer;
+    public MazeCabinet Cabinet;   // 藏在柜子里时指向那个柜子，柜门开度 >0.5 才可拾取
 
     static Material matRed;
     static Material matWhite;
@@ -27,7 +28,7 @@ public class MazeItemPickup : MonoBehaviour
         GameObject go = new GameObject("Item_" + kind + "_L" + layer + "_" + index);
         go.transform.SetParent(parent, false);
         Vector3 p = MazeChaser.CellCenter(layer, x, y);
-        p.y = MazeChaser.FloorY(layer) - MazeChaser.GroundY + 1.05f;
+        p.y = MazeChaser.FloorY(layer) - MazeChaser.GroundY + 0.22f;
         go.transform.position = p;
 
         MazeItemPickup it = go.AddComponent<MazeItemPickup>();
@@ -73,11 +74,8 @@ public class MazeItemPickup : MonoBehaviour
 
     void Update()
     {
-        transform.Rotate(0f, 70f * Time.deltaTime, 0f, Space.World);
-        float bob = Mathf.Sin(Time.time * 2.2f + bobSeed) * 0.05f;
-        Vector3 p = transform.position;
-        p.y = MazeChaser.FloorY(Layer) - MazeChaser.GroundY + 1.05f + bob;
-        transform.position = p;
+        // 贴地摆放，不再悬空或上下浮动；只保留缓慢自转帮助辨认。
+        transform.Rotate(0f, 45f * Time.deltaTime, 0f, Space.World);
     }
 
     static Material Make(Color c, float emission)

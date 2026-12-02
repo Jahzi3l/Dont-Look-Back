@@ -10,15 +10,25 @@ public class MazePlayerController : MonoBehaviour
     [HideInInspector] public float boostMul = 1f;
     public float gravity = -22f;
     public Transform viewCamera;
-    [Tooltip("初始机位（相对角色），只用来决定镜头距离和初始俯角；运行时镜头由鼠标绕角色旋转。")]
-    public Vector3 cameraOffset = new Vector3(0f, 0.75f, -3.5f);
     public bool controllable = true;
+
+    [Header("第一人称")]
+    [Tooltip("站立时眼睛离地高度")]
+    public float eyeHeight = 1.62f;
+    [Tooltip("蹲下时眼睛离地高度")]
+    public float crouchEyeHeight = 1.05f;
+    [Tooltip("抬头极限（度）")]
+    public float lookUpLimit = 78f;
+    [Tooltip("低头极限（度）")]
+    public float lookDownLimit = 82f;
+    [Tooltip("第一人称视野角")]
+    public float fieldOfView = 72f;
+    [Tooltip("走路时镜头起伏幅度（米）")]
+    public float walkBobAmount = 0.028f;
 
     [Header("蹲下")]
     [Tooltip("蹲行速度")]
     public float crouchSpeed = 2.6f;
-    [Tooltip("蹲下时镜头枢轴高度（站直为 1.45m）")]
-    public float crouchPivotHeight = 1.02f;
     [Tooltip("蹲下时体力恢复倍率")]
     public float crouchRegenMul = 1.35f;
 
@@ -27,10 +37,6 @@ public class MazePlayerController : MonoBehaviour
     public float mouseSensitivity = 2.6f;
     [Tooltip("鼠标纵向灵敏度")]
     public float pitchSensitivity = 1.8f;
-    [Tooltip("镜头最低仰角：越小越接近平视，但容易被墙挡住")]
-    public float minPitch = -8f;
-    [Tooltip("镜头最高仰角：越大越接近俯视")]
-    public float maxPitch = 55f;
     [Tooltip("反转纵向：鼠标上移时镜头升高、视角下压")]
     public bool invertY = false;
     [Tooltip("游戏进行中锁定鼠标指针；按 Esc 临时释放，点左键重新锁定")]
@@ -83,10 +89,8 @@ public class MazePlayerController : MonoBehaviour
     // ---------- 视角状态 ----------
     private float lookYaw;
     private float lookPitch;
-    private float defaultPitch;
-    private float orbitDistance;
-    private Vector3 camPivot;
-    private bool camPivotValid;
+    private float bobPhase;
+    private float bobBlend;
     private bool cursorLocked;
     private bool cursorReleased;
 
@@ -97,27 +101,22 @@ public class MazePlayerController : MonoBehaviour
         startRotation = transform.rotation;
         CurrentStamina = staminaMax;
         lookYaw = transform.eulerAngles.y;
-        InitOrbitFromOffset();
-        camPivot = transform.position;
-        camPivotValid = true;
+        lookPitch = 0f;
 
-        // 玩家视野锥（纯视觉提示，不改动任何玩法判定）
-        VisionCone.Attach(gameObject, 34f, 9.5f, new Color(0.62f, 0.95f, 1f), 1.5f);
+        if (viewCamera != null)
+        {
+            Camera cam = viewCamera.GetComponent<Camera>();
+            if (cam != null) cam.fieldOfView = fieldOfView;
+        }
+
+        mouseSensitivity = GameSettings.Sensitivity;
+        pitchSensitivity = mouseSensitivity * (1.8f / 2.6f);
+        invertY = GameSettings.InvertY;
+
+        // 第一人称下不再绘制地面视野锥（第三人称的提示会糊住半个屏幕）
 
         // 人形外观：替换原来的胶囊，纯视觉，不参与碰撞与操控
         SurvivorRig.Attach(gameObject);
-    }
-
-    /// <summary>把 inspector 里的初始机位换算成绕角色的距离 + 俯角，保持原来的取景。</summary>
-    void InitOrbitFromOffset()
-    {
-        float horizontal = new Vector2(cameraOffset.x, cameraOffset.z).magnitude;
-        orbitDistance = Mathf.Max(1f, cameraOffset.magnitude);
-        float elev = Mathf.Atan2(cameraOffset.y, Mathf.Max(0.01f, horizontal)) * Mathf.Rad2Deg;
-        float lo = Mathf.Min(minPitch, maxPitch);
-        float hi = Mathf.Max(minPitch, maxPitch);
-        defaultPitch = Mathf.Clamp(elev, lo, hi);
-        lookPitch = defaultPitch;
     }
 
     void Update()
@@ -228,7 +227,7 @@ public class MazePlayerController : MonoBehaviour
         if (invertY) my = -my;
 
         lookYaw = Mathf.Repeat(lookYaw + mx, 360f);
-        lookPitch = Mathf.Clamp(lookPitch - my, Mathf.Min(minPitch, maxPitch), Mathf.Max(minPitch, maxPitch));
+        lookPitch = Mathf.Clamp(lookPitch - my, -lookUpLimit, lookDownLimit);
     }
 
     /// <summary>角色水平朝向跟住镜头；turnSpeed 决定转身快慢（胶囊体上看不出，但朝向数据是准的）。</summary>
@@ -247,10 +246,17 @@ public class MazePlayerController : MonoBehaviour
             return;
         }
 
-        if (Input.GetKeyDown(KeyCode.Escape)) cursorReleased = true;
         if (cursorReleased && Input.GetMouseButtonDown(0)) cursorReleased = false;
 
         SetCursorLocked(!cursorReleased);
+    }
+
+    /// <summary>暂停由 MazeGameManager 调用：冻结操控、放出鼠标。</summary>
+    public void SetPaused(bool paused)
+    {
+        controllable = !paused;
+        cursorReleased = paused;
+        SetCursorLocked(!paused);
     }
 
     void SetCursorLocked(bool locked)
@@ -319,7 +325,6 @@ public class MazePlayerController : MonoBehaviour
             transform.position = pos;
         }
         verticalSpeed = 0f;
-        camPivotValid = false;   // 传送后镜头直接跟过去，不要飞一条长线
     }
 
     public void Knockback(Vector3 dir, float distance)
@@ -372,8 +377,9 @@ public class MazePlayerController : MonoBehaviour
         trapSnap01 = 0f;
 
         lookYaw = startRotation.eulerAngles.y;
-        lookPitch = defaultPitch;
-        camPivotValid = false;
+        lookPitch = 0f;
+        bobPhase = 0f;
+        bobBlend = 0f;
         cursorReleased = false;
     }
 
@@ -388,40 +394,16 @@ public class MazePlayerController : MonoBehaviour
     {
         if (viewCamera == null) return;
 
-        // 背后跟随：枢轴放在胸口高度，镜头绕它转，不再从头顶俯视。
-        float pivotHeight = Mathf.Lerp(1.45f, crouchPivotHeight, CrouchK);
-        Vector3 targetPivot = transform.position + Vector3.up * pivotHeight;
-        if (!camPivotValid)
-        {
-            camPivot = targetPivot;
-            camPivotValid = true;
-        }
-        else
-        {
-            float k = 1f - Mathf.Exp(-12f * Time.deltaTime);
-            camPivot = Vector3.Lerp(camPivot, targetPivot, k);
-            if ((camPivot - targetPivot).sqrMagnitude > 64f) camPivot = targetPivot;
-        }
+        // 第一人称：镜头钉在眼睛高度，视角直接由鼠标驱动。
+        float eye = Mathf.Lerp(eyeHeight, crouchEyeHeight, CrouchK);
+        eye -= Mathf.Lerp(0f, 0.16f, TrapInteractK);   // 俯身操作机关时再低一点
 
-        float elev = lookPitch * Mathf.Deg2Rad;
-        Vector3 back = Quaternion.Euler(0f, lookYaw, 0f) * Vector3.back;
-        Vector3 dir = back * Mathf.Cos(elev) + Vector3.up * Mathf.Sin(elev);
-        float want = orbitDistance;
-
-        // 贴墙时把镜头拉近，别穿进墙里
-        float dist = want;
-        RaycastHit[] hits = Physics.SphereCastAll(camPivot, 0.26f, dir, want, ~0, QueryTriggerInteraction.Ignore);
-        for (int i = 0; i < hits.Length; i++)
-        {
-            Collider col = hits[i].collider;
-            if (col == null) continue;
-            Transform ct = col.transform;
-            if (ct == transform || ct.IsChildOf(transform)) continue;
-            if (hits[i].distance < dist) dist = hits[i].distance;
-        }
-        if (dist < want) dist = Mathf.Max(0.75f, dist - 0.06f);
-
-        Vector3 desired = camPivot + dir * dist;
+        float speed = new Vector2(controller.velocity.x, controller.velocity.z).magnitude;
+        bool moving = speed > 0.35f && controller.isGrounded;
+        bobBlend = Mathf.MoveTowards(bobBlend, moving ? 1f : 0f, Time.deltaTime * 6f);
+        bobPhase += Time.deltaTime * (7.2f + speed * 0.55f);
+        float bob = Mathf.Sin(bobPhase * 2f) * walkBobAmount * bobBlend
+                    * Mathf.Clamp01(speed / Mathf.Max(0.01f, moveSpeed));
 
         Vector3 shake = Vector3.zero;
         if (shakeTime > 0f)
@@ -435,7 +417,7 @@ public class MazePlayerController : MonoBehaviour
             if (shakeTime <= 0f) shakeAmp = 0f;
         }
 
-        viewCamera.position = desired + shake;
-        viewCamera.LookAt(camPivot);
+        viewCamera.position = transform.position + Vector3.up * (eye + bob) + shake;
+        viewCamera.rotation = Quaternion.Euler(lookPitch, lookYaw, 0f);
     }
 }

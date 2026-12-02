@@ -44,6 +44,8 @@ public static class HospitalProps
 
         BuildGround(R);
         BuildUpper(R);
+        BuildNeglectGround(R);
+        BuildNeglectUpper(R);
 
         EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
         EditorSceneManager.SaveScene(EditorSceneManager.GetActiveScene());
@@ -185,6 +187,195 @@ public static class HospitalProps
         ExtinguisherLift(R, new Vector3(52.0f, y, 50.0f));
         BloodStainLift(R, new Vector3(33f, y, 44f), 60f, 1.4f);
         BloodStainLift(R, new Vector3(24f, y, 33f), 130f, 1.0f);
+    }
+
+    // =====================================================================
+    // 重度脏乱：积尘、霉斑、散落病历、碎玻璃、翻倒家具、破灯管、天花板渗水
+    // =====================================================================
+    static void BuildNeglectGround(Transform R)
+    {
+        // 地面积垢：大块暗污，房间和走廊都铺
+        Grime(R, new Vector3(10.4f, 0f, 16.6f), 20f, 1.4f);
+        Grime(R, new Vector3(4.6f, 0f, 9.2f), 100f, 1.1f);
+        Grime(R, new Vector3(30.2f, 0f, 9.6f), 55f, 1.5f);
+        Grime(R, new Vector3(37.4f, 0f, 14.4f), 160f, 1.2f);
+        Grime(R, new Vector3(53.0f, 0f, 14.8f), 30f, 1.0f);
+        Grime(R, new Vector3(8.6f, 0f, 33.8f), 75f, 1.3f);
+        Grime(R, new Vector3(55.2f, 0f, 35.2f), 130f, 1.2f);
+        Grime(R, new Vector3(51.8f, 0f, 57.4f), 205f, 1.4f);
+        Grime(R, new Vector3(37.8f, 0f, 54.6f), 300f, 1.1f);
+        Grime(R, new Vector3(8.4f, 0f, 58.6f), 40f, 1.5f);
+        Grime(R, new Vector3(33.0f, 0f, 27.0f), 15f, 2.2f);
+        Grime(R, new Vector3(8.0f, 0f, 27.0f), 90f, 2.0f);
+        Grime(R, new Vector3(60.0f, 0f, 27.0f), 180f, 2.0f);
+        Grime(R, new Vector3(33.0f, 0f, 55.0f), 270f, 2.2f);
+
+        // 墙根返潮发霉
+        WallGrime(R, new Vector3(2.04f, 0f, 16.0f), 90f, 3.4f);
+        WallGrime(R, new Vector3(2.04f, 0f, 34.0f), 90f, 4.0f);
+        WallGrime(R, new Vector3(2.04f, 0f, 61.0f), 90f, 3.2f);
+        WallGrime(R, new Vector3(23.96f, 0f, 6.0f), 90f, 3.6f);
+        WallGrime(R, new Vector3(23.96f, 0f, 34.0f), 90f, 3.0f);
+        WallGrime(R, new Vector3(23.96f, 0f, 64.0f), 90f, 3.8f);
+        WallGrime(R, new Vector3(8.0f, 0f, 2.04f), 0f, 2.8f);
+        WallGrime(R, new Vector3(33.0f, 0f, 2.04f), 0f, 3.2f);
+        WallGrime(R, new Vector3(62.0f, 0f, 2.04f), 0f, 2.6f);
+        WallGrime(R, new Vector3(8.0f, 0f, 79.96f), 0f, 3.0f);
+        WallGrime(R, new Vector3(33.0f, 0f, 79.96f), 0f, 3.2f);
+        WallGrime(R, new Vector3(62.0f, 0f, 79.96f), 0f, 2.6f);
+
+        // 天花板渗水
+        CeilingDrip(R, new Vector3(8.0f, 0f, 16.0f), 3.90f, 30f);
+        CeilingDrip(R, new Vector3(34.0f, 0f, 9.0f), 3.90f, 150f);
+        CeilingDrip(R, new Vector3(8.4f, 0f, 51.0f), 3.90f, 210f);
+        CeilingDrip(R, new Vector3(57.0f, 0f, 54.0f), 3.90f, 80f);
+        CeilingDrip(R, new Vector3(38.0f, 0f, 56.0f), 3.90f, 300f);
+
+        // 散落病历纸
+        PaperDebris(R, new Vector3(9.6f, 0f, 15.4f), 25f);
+        PaperDebris(R, new Vector3(5.4f, 0f, 12.2f), 110f);
+        PaperDebris(R, new Vector3(31.0f, 0f, 10.2f), 200f);
+        PaperDebris(R, new Vector3(7.2f, 0f, 31.8f), 65f);
+        PaperDebris(R, new Vector3(57.0f, 0f, 30.2f), 140f);
+        PaperDebris(R, new Vector3(53.4f, 0f, 58.2f), 320f);
+
+        // 碎玻璃
+        GlassDebris(R, new Vector3(57.2f, 0f, 13.0f), 40f);
+        GlassDebris(R, new Vector3(58.6f, 0f, 58.0f), 170f);
+        GlassDebris(R, new Vector3(38.4f, 0f, 7.4f), 280f);
+
+        // 翻倒的椅子与垃圾桶
+        ToppledStool(R, new Vector3(12.2f, 0f, 33.4f), 65f);
+        ToppledStool(R, new Vector3(30.4f, 0f, 16.0f), 200f);
+        ToppledBin(R, new Vector3(9.0f, 0f, 58.0f), 25f);
+        ToppledBin(R, new Vector3(55.0f, 0f, 32.2f), 140f);
+
+        // 破灯管、翻倒的柜子、杂物堆
+        BrokenTube(R, new Vector3(33.6f, 0f, 27.6f), 12f);
+        BrokenTube(R, new Vector3(8.0f, 0f, 44.0f), 88f);
+        DebrisPile(R, new Vector3(4.6f, 0f, 44.6f), 30f);
+        DebrisPile(R, new Vector3(52.4f, 0f, 9.0f), 75f);
+        DebrisPile(R, new Vector3(22.4f, 0f, 46.4f), 190f);
+    }
+
+    static void BuildNeglectUpper(Transform R)
+    {
+        float y = H1;
+
+        Grime(R, new Vector3(17.0f, y, 10.6f), 20f, 1.6f);
+        Grime(R, new Vector3(17.0f, y, 53.0f), 140f, 1.4f);
+        Grime(R, new Vector3(6.4f, y, 25.8f), 70f, 1.2f);
+        Grime(R, new Vector3(60.4f, y, 25.2f), 210f, 1.3f);
+        Grime(R, new Vector3(59.0f, y, 46.0f), 300f, 1.5f);
+        Grime(R, new Vector3(30.0f, y, 33.0f), 15f, 2.4f);
+        Grime(R, new Vector3(33.0f, y, 44.0f), 190f, 2.2f);
+
+        CeilingDrip(R, new Vector3(19.0f, y, 7.0f), y + 3.90f, 60f);
+        CeilingDrip(R, new Vector3(17.0f, y, 58.0f), y + 3.90f, 240f);
+        CeilingDrip(R, new Vector3(60.0f, y, 21.0f), y + 3.90f, 120f);
+        CeilingDrip(R, new Vector3(33.0f, y, 33.0f), y + 3.90f, 330f);
+
+        PaperDebris(R, new Vector3(18.0f, y, 6.2f), 40f);
+        PaperDebris(R, new Vector3(5.0f, y, 23.0f), 150f);
+        PaperDebris(R, new Vector3(61.0f, y, 44.0f), 260f);
+        GlassDebris(R, new Vector3(51.0f, y, 12.0f), 20f);
+        GlassDebris(R, new Vector3(64.0f, y, 24.6f), 100f);
+        ToppledStool(R, new Vector3(8.8f, y, 26.4f), 130f);
+        ToppledBin(R, new Vector3(60.0f, y, 47.0f), 60f);
+        BrokenTube(R, new Vector3(33.0f, y, 31.2f), 8f);
+    }
+
+    // 地面积垢：三块压扁的薄片叠成不规则污斑
+    static void Grime(Transform R, Vector3 c, float rotY, float scale)
+    {
+        Transform p = Pivot(R, "Grime", new Vector3(c.x, c.y + 0.005f, c.z), rotY);
+        LBox(p, sStain, "A", Vector3.zero, new Vector3(1.15f * scale, 0.004f, 0.80f * scale));
+        LBox(p, sStain, "B", new Vector3(0.62f * scale, 0f, 0.28f * scale), new Vector3(0.50f * scale, 0.004f, 0.42f * scale));
+        LBox(p, sTrim, "C", new Vector3(-0.52f * scale, 0f, -0.22f * scale), new Vector3(0.44f * scale, 0.004f, 0.36f * scale));
+    }
+
+    // 墙根霉斑带：贴墙的一层黑绿薄片 + 底边更脏
+    static void WallGrime(Transform R, Vector3 c, float rotY, float width)
+    {
+        Transform p = Pivot(R, "WallMold", c, rotY);
+        LBox(p, sTrim, "Band", new Vector3(0f, 0.26f, 0.006f), new Vector3(width, 0.52f, 0.016f));
+        LBox(p, sTrim, "Foot", new Vector3(0f, 0.035f, 0.008f), new Vector3(width * 1.12f, 0.07f, 0.020f));
+        LBox(p, sRust, "Top", new Vector3(width * 0.18f, 0.55f, 0.006f), new Vector3(width * 0.42f, 0.22f, 0.014f));
+    }
+
+    // 天花板水渍：顶部黄褐色斑 + 两条细流挂。ceilY 传天花板顶面，斑片压到底面以下
+    static void CeilingDrip(Transform R, Vector3 c, float ceilY, float rotY)
+    {
+        Transform p = Pivot(R, "CeilDrip", c, rotY);
+        LBox(p, sRust, "Patch", new Vector3(0f, ceilY - 0.055f, 0f), new Vector3(1.7f, 0.012f, 1.3f));
+        LBox(p, sTrim, "Core", new Vector3(0.16f, ceilY - 0.060f, 0.08f), new Vector3(0.80f, 0.012f, 0.60f));
+        LBox(p, sRust, "Run", new Vector3(0f, ceilY - 0.65f, 0.05f), new Vector3(0.06f, 1.20f, 0.020f));
+        LBox(p, sRust, "Run2", new Vector3(0.30f, ceilY - 0.38f, 0.10f), new Vector3(0.04f, 0.62f, 0.020f));
+    }
+
+    // 散落的病历纸
+    static void PaperDebris(Transform R, Vector3 c, float rotY)
+    {
+        Transform p = Pivot(R, "Paper", new Vector3(c.x, c.y + 0.004f, c.z), rotY);
+        LBox(p, sSheet, "A", Vector3.zero, new Vector3(0.30f, 0.006f, 0.22f));
+        LBox(p, sSheet, "B", new Vector3(0.26f, 0.001f, 0.18f), new Vector3(0.24f, 0.006f, 0.30f));
+        LBox(p, sSheet, "C", new Vector3(-0.20f, 0.002f, 0.26f), new Vector3(0.20f, 0.006f, 0.18f));
+    }
+
+    // 碎玻璃片
+    static void GlassDebris(Transform R, Vector3 c, float rotY)
+    {
+        Transform p = Pivot(R, "Glass", new Vector3(c.x, c.y + 0.008f, c.z), rotY);
+        LBox(p, sSteel, "A", Vector3.zero, new Vector3(0.12f, 0.012f, 0.08f));
+        LBox(p, sSteel, "B", new Vector3(0.22f, 0f, 0.14f), new Vector3(0.09f, 0.010f, 0.15f));
+        LBox(p, sSteel, "C", new Vector3(-0.16f, 0f, 0.20f), new Vector3(0.14f, 0.010f, 0.07f));
+        LBox(p, sSteel, "D", new Vector3(0.10f, 0f, -0.18f), new Vector3(0.07f, 0.009f, 0.11f));
+        LBox(p, sSteel, "E", new Vector3(-0.20f, 0f, -0.12f), new Vector3(0.10f, 0.011f, 0.06f));
+    }
+
+    // 倒下的凳子：座面斜翻 78°，两条腿朝天
+    static void ToppledStool(Transform R, Vector3 c, float rotY)
+    {
+        Transform p = Pivot(R, "StoolDown", c, rotY);
+        Transform q = Pivot(p, "Tilt", new Vector3(0f, 0.16f, 0f), 0f);
+        q.localRotation = Quaternion.Euler(78f, 0f, 0f);
+        LBox(q, sEnamel, "Seat", new Vector3(0f, 0.38f, 0f), new Vector3(0.42f, 0.05f, 0.42f));
+        LBox(q, sSteel, "LegA", new Vector3(0.15f, 0.18f, 0.15f), new Vector3(0.04f, 0.38f, 0.04f));
+        LBox(q, sSteel, "LegB", new Vector3(-0.15f, 0.18f, 0.15f), new Vector3(0.04f, 0.38f, 0.04f));
+        LBox(q, sSteel, "LegC", new Vector3(0.15f, 0.18f, -0.15f), new Vector3(0.04f, 0.38f, 0.04f));
+        LBox(q, sSteel, "LegD", new Vector3(-0.15f, 0.18f, -0.15f), new Vector3(0.04f, 0.38f, 0.04f));
+    }
+
+    // 侧翻的垃圾桶，洒出一点杂物
+    static void ToppledBin(Transform R, Vector3 c, float rotY)
+    {
+        Transform p = Pivot(R, "BinDown", c, rotY);
+        LCyl(p, sRust, "Body", new Vector3(0f, 0.18f, 0f), 0.34f, 0.66f, new Vector3(0f, 0f, 90f));
+        LCyl(p, sTrim, "Lid", new Vector3(0.34f, 0.18f, 0f), 0.36f, 0.06f, new Vector3(0f, 0f, 90f));
+        LBox(p, sSheet, "Trash", new Vector3(0.55f, 0.020f, 0.10f), new Vector3(0.22f, 0.040f, 0.18f));
+        LBox(p, sSheet, "Trash2", new Vector3(0.48f, 0.016f, -0.16f), new Vector3(0.16f, 0.030f, 0.14f));
+    }
+
+    // 掉在地上的破灯管
+    static void BrokenTube(Transform R, Vector3 c, float rotY)
+    {
+        Transform p = Pivot(R, "BrokenTube", c, rotY);
+        LBox(p, sSteel, "Tube", new Vector3(0f, 0.035f, 0f), new Vector3(1.25f, 0.045f, 0.045f));
+        LBox(p, sSteel, "Tube2", new Vector3(0.52f, 0.030f, 0.18f), new Vector3(0.55f, 0.040f, 0.040f));
+        LBox(p, sTrim, "Cap", new Vector3(-0.63f, 0.045f, 0f), new Vector3(0.08f, 0.060f, 0.060f));
+        LBox(p, sSteel, "Shard", new Vector3(0.20f, 0.006f, 0.30f), new Vector3(0.10f, 0.008f, 0.06f));
+    }
+
+    // 杂物堆：侧翻铁皮柜 + 板条箱 + 散纸
+    static void DebrisPile(Transform R, Vector3 c, float rotY)
+    {
+        Transform p = Pivot(R, "DebrisPile", c, rotY);
+        Transform q = Pivot(p, "CabinetDown", new Vector3(0f, 0.24f, 0f), 0f);
+        q.localRotation = Quaternion.Euler(0f, 0f, 90f);
+        LBox(q, sRust, "Cabinet", Vector3.zero, new Vector3(1.05f, 1.55f, 0.46f));
+        LBox(p, sRust, "Crate", new Vector3(1.10f, 0.24f, 0.30f), new Vector3(0.62f, 0.48f, 0.54f));
+        LBox(p, sSheet, "Litter", new Vector3(0.20f, 0.020f, 0.80f), new Vector3(0.40f, 0.040f, 0.30f));
+        LBox(p, sTrim, "Plank", new Vector3(-0.60f, 0.030f, 0.62f), new Vector3(1.10f, 0.050f, 0.18f));
     }
 
     // =====================================================================
@@ -394,14 +585,50 @@ public static class HospitalProps
         LCyl(p, sTrim, "Lid", new Vector3(0f, 0.67f, 0f), 0.36f, 0.06f, Vector3.zero);
     }
 
-    // 血迹：几个压扁的薄片叠成不规则形状
+    // 血迹：程序化血斑贴花。主斑 + 次斑 + 拖痕 + 飞溅点，全部带 alpha 贴地，不用方块拼。
     static void BloodStain(Transform R, Vector3 c, float rotY, float scale)
     {
         Transform p = Pivot(R, "Blood", new Vector3(c.x, c.y + 0.004f, c.z), rotY);
-        LBox(p, sStain, "A", new Vector3(0f, 0f, 0f), new Vector3(0.90f * scale, 0.006f, 0.62f * scale));
-        LBox(p, sStain, "B", new Vector3(0.55f * scale, 0f, 0.22f * scale), new Vector3(0.52f * scale, 0.006f, 0.42f * scale));
-        LBox(p, sStain, "C", new Vector3(-0.48f * scale, 0f, -0.16f * scale), new Vector3(0.44f * scale, 0.006f, 0.36f * scale));
-        LBox(p, sStain, "D", new Vector3(0.20f * scale, 0f, -0.48f * scale), new Vector3(0.30f * scale, 0.006f, 0.26f * scale));
+        Material a = HospitalMaterials.BloodDecalA();
+        Material b = HospitalMaterials.BloodDecalB();
+        if (a == null || b == null) return;
+
+        // 主斑：中间最大的一块，边缘靠 alpha 渐隐
+        BloodQuad(p, a, "Main", Vector2.zero, 1.55f * scale, 1.15f * scale, 0f, 0.002f);
+        // 次斑：错开一点、转个角度，打散主斑过于规整的轮廓
+        BloodQuad(p, b, "Second", new Vector2(0.30f * scale, -0.16f * scale),
+            1.18f * scale, 0.92f * scale, 38f, 0.0026f);
+        // 拖痕：从主斑向外拉出去的一道窄条
+        BloodQuad(p, b, "Drag", new Vector2(-0.56f * scale, -0.08f * scale),
+            1.05f * scale, 0.30f * scale, 112f, 0.0022f);
+
+        // 飞溅点：小血点散在四周
+        float[] px = { 0.74f, -0.80f, 0.56f, -0.42f, 0.88f, -0.16f, 0.24f, -0.66f };
+        float[] pz = { 0.44f, 0.30f, -0.64f, -0.74f, -0.10f, 0.82f, 0.94f, -0.18f };
+        float[] sz = { 0.13f, 0.09f, 0.11f, 0.07f, 0.08f, 0.06f, 0.10f, 0.05f };
+        for (int i = 0; i < px.Length; i++)
+        {
+            BloodQuad(p, i % 2 == 0 ? a : b, "Splash" + i,
+                new Vector2(px[i] * scale, pz[i] * scale),
+                sz[i] * scale, sz[i] * 1.35f * scale, i * 41f, 0.0032f);
+        }
+    }
+
+    // 贴地 Quad。Quad 正面法线朝 -Z，绕 X 转 90° 后朝上；localScale.y 对应世界 Z 长度。
+    static void BloodQuad(Transform p, Material m, string n, Vector2 lp, float sx, float sz, float rotY, float lift)
+    {
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        go.name = n;
+        go.transform.SetParent(p, false);
+        go.transform.localPosition = new Vector3(lp.x, lift, lp.y);
+        go.transform.localRotation = Quaternion.Euler(90f, rotY, 0f);
+        go.transform.localScale = new Vector3(sx, sz, 1f);
+        StripCollider(go);
+
+        MeshRenderer mr = go.GetComponent<MeshRenderer>();
+        mr.sharedMaterial = m;
+        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        mr.receiveShadows = true;
     }
 
     // 病床隔帘

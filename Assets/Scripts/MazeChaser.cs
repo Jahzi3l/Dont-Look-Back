@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -520,7 +520,60 @@ public class MazeChaser : MonoBehaviour
     // =====================================================================
     // 行为
     // =====================================================================
+
+    // ---------- V2 大脑（P0 起接管调度；开关在 GameManager 上） ----------
+    public ChaserBrain Brain { get; private set; }
+    public bool UseBrainV2 { get { return Brain != null; } }
+    public ChaserRig Rig { get { return rig; } }
+    public VisionCone Vision { get { return vision; } }
+
+    public void BindBrain(ChaserBrain brain)
+    {
+        Brain = brain;
+    }
+
+    public Transform Target { get { return target; } }
+
+    float brainSpeed = 1f;
+    float brainTurn = 900f;
+
+    /// <summary>
+    /// V2 大脑每帧写一次意图：想去哪、记多久、看没看见、速度倍率、转向上限。
+    /// 感知（UpdateSense）在 Brain 接管后整段跳过，避免两套感知互相覆盖。
+    /// </summary>
+    public void BrainDrive(Vector3 targetPos, float memory, bool sees, float speedScale, float turnLimit)
+    {
+        fieldTarget = targetPos;
+        memoryTimer = memory;
+        SeesPlayer = sees;
+        brainSpeed = speedScale;
+        brainTurn = turnLimit;
+        if (sees)
+        {
+            seenBoost = SeenBoostTime;
+            lostTimer = 0f;
+            wanderClock = 0f;
+        }
+        else if (seenBoost > 0f)
+        {
+            seenBoost = Mathf.Max(0f, seenBoost - Time.deltaTime);
+        }
+        if (rig != null) rig.SetSight(sees);
+        if (vision != null) vision.SetDim(!sees && memory <= 0f);
+    }
+
     void Update()
+    {
+        if (UseBrainV2)
+        {
+            Brain.Tick();
+            return;
+        }
+        TickLegacy();
+    }
+
+    /// <summary>旧行为体：V2 大脑未接管前直接转调这里，保证开关打开也不改变手感。</summary>
+    public void TickLegacy()
     {
         if (target == null) return;
         if (game != null && !game.IsPlaying) return;
@@ -612,7 +665,7 @@ public class MazeChaser : MonoBehaviour
             return;
         }
 
-        FollowPath(dt, 1f, turnSpeed);
+        FollowPath(dt, 1f, Brain != null ? brainTurn : turnSpeed);
     }
 
 
@@ -691,7 +744,7 @@ public class MazeChaser : MonoBehaviour
             // 追击时全速，丢失目标后放慢搜索；看见玩家后短暂 +15%
             float pursue = memoryTimer > 0f ? 1f : 0.72f;
             float boost = 1f + 0.15f * Mathf.Clamp01(seenBoost / SeenBoostTime);
-            float spd = moveSpeed * SpeedScale * pursue * boost * speedScale * (slowTimer > 0f ? slowScale : 1f);
+            float spd = moveSpeed * SpeedScale * pursue * boost * brainSpeed * speedScale * (slowTimer > 0f ? slowScale : 1f);
             Vector3 next = transform.position + dir * spd * dt;
             next.y = FloorY(layer) + Mathf.Sin(Time.time * 6f + bobPhase) * 0.04f;
             transform.position = next;
@@ -869,6 +922,9 @@ public class MazeChaser : MonoBehaviour
 
         void UpdateSense(float dt)
     {
+        // V2 大脑接管感知后，旧的距离+射线判定整段让位；硬直/陷阱状态由大脑自己处理。
+        if (Brain != null) return;
+
         bool sees = !IsStunned && !IsSnared && CanSeeTarget();
         bool hears = !IsStunned && !IsSnared && CanHearTarget();
         SeesPlayer = sees;
@@ -920,6 +976,7 @@ public class MazeChaser : MonoBehaviour
     {
         if (IsStunned || IsSnared) return;
         if (memorySeconds <= 0f) return;
+        if (Brain != null) { Brain.OnExternalNoise(pos, memorySeconds); return; }
         int layer = LayerOf(pos.y);
         lastKnown = new Vector3(pos.x, FloorY(layer), pos.z);
         fieldTarget = lastKnown;
@@ -953,7 +1010,7 @@ public class MazeChaser : MonoBehaviour
         return Mathf.Sqrt(dx * dx + dz * dz);
     }
 
-    Vector3 PickWanderCell(Vector3 around, int minCells, int maxCells)
+    public Vector3 PickWanderCell(Vector3 around, int minCells, int maxCells)
     {
         int layer = LayerOf(transform.position.y);
         bool[,] grid = openByLayer[layer];
@@ -999,5 +1056,6 @@ public void ResetTo(Vector3 pos)
         SeesPlayer = false;
         fieldTarget = transform.position;
         lastKnown = transform.position;
+        if (Brain != null) Brain.ResetBrain();
     }
 }

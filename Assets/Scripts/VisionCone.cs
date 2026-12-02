@@ -69,6 +69,19 @@ public class VisionCone : MonoBehaviour
         dimTarget = on ? 1f : 0f;
     }
 
+    /// <summary>
+    /// 按追猎者的警觉状态换色（巡逻灰白 / 怀疑黄 / 搜索橙 / 追击红）。
+    /// 只改字段，几何与顶点色每帧重算，不需要重建网格。
+    /// </summary>
+    public void SetColor(Color c)
+    {
+        fillColor = new Color(c.r, c.g, c.b, 0.42f);
+        edgeColor = new Color(c.r, c.g, c.b, 0.60f);
+    }
+
+    /// <summary>当前锥体填充色，给自动化测试判断颜色状态用。</summary>
+    public Color FillColor { get { return fillColor; } }
+
     void Awake()
     {
         Rebuild();

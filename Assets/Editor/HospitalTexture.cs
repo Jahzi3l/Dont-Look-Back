@@ -31,7 +31,12 @@ public static class HospitalTexture
         return Bake("HospDoorPaint", BuildDoor);
     }
 
-    static Texture2D Bake(string name, System.Func<Color32[]> build)
+    /// <summary>血迹贴花 A/B：带 alpha 的不规则血斑，贴地铺，Clamp 导入。</summary>
+    public static Texture2D BloodDecalA() { return Bake("HospBloodDecalA", BuildBloodA, true, TextureWrapMode.Clamp); }
+    public static Texture2D BloodDecalB() { return Bake("HospBloodDecalB", BuildBloodB, true, TextureWrapMode.Clamp); }
+
+    static Texture2D Bake(string name, System.Func<Color32[]> build,
+        bool alpha = false, TextureWrapMode wrap = TextureWrapMode.Repeat)
     {
         if (!Directory.Exists(Dir)) Directory.CreateDirectory(Dir);
         string path = Dir + "/" + name + ".png";
@@ -47,11 +52,16 @@ public static class HospitalTexture
         TextureImporter ti = AssetImporter.GetAtPath(path) as TextureImporter;
         if (ti != null)
         {
-            ti.wrapMode = TextureWrapMode.Repeat;
+            ti.wrapMode = wrap;
             ti.filterMode = FilterMode.Trilinear;
-            ti.anisoLevel = 4;
-            ti.mipmapEnabled = true;
+            ti.anisoLevel = alpha ? 1 : 4;
+            ti.mipmapEnabled = !alpha;
             ti.maxTextureSize = 512;
+            if (alpha)
+            {
+                ti.alphaIsTransparency = true;
+                ti.alphaSource = TextureImporterAlphaSource.FromInput;
+            }
             ti.SaveAndReimport();
         }
         return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
@@ -86,11 +96,18 @@ public static class HospitalTexture
 
                 if (v < vWain)
                 {
-                    // 护墙：竖向刷痕，轻微不均
+                    // 护墙：竖向刷痕 + 返潮霉斑 + 大片脏污
                     float streak = Fbm(u, v, 12, 3, 101);
                     c = Color.Lerp(wainA, wainB, Mathf.Clamp01(0.42f + (streak - 0.5f) * 1.2f));
+                    float grime = Fbm(u * 1.3f, v * 0.8f, 6, 4, 149);
+                    c = Color.Lerp(c, new Color(0.070f, 0.082f, 0.062f),
+                        Mathf.Clamp01((grime - 0.30f) * 1.5f) * 0.62f);
+                    float damp = Mathf.Clamp01((0.105f - v) / 0.105f);
+                    float mold = Fbm(u * 8f, v * 3.2f, 26, 3, 145);
+                    c = Color.Lerp(c, new Color(0.048f, 0.066f, 0.045f),
+                        damp * Mathf.Clamp01((mold - 0.22f) * 1.9f) * 0.90f);
                     // 底边深处更暗
-                    if (v < 0.020f) c = Color.Lerp(c, trimC, 0.45f);
+                    if (v < 0.024f) c = Color.Lerp(c, trimC, 0.62f);
                 }
                 else if (v < vTrim)
                 {
@@ -112,9 +129,9 @@ public static class HospitalTexture
 
                     if (edge < groutW)
                     {
-                        // 灰缝，带点积尘
+                        // 灰缝，积尘很重
                         float dirt = Fbm(uu * 0.5f, vv * 0.5f, 6, 2, 113);
-                        c = Color.Lerp(grout, groutDirt, dirt * 0.45f);
+                        c = Color.Lerp(grout, groutDirt, Mathf.Clamp01(dirt * 0.78f + 0.22f));
                     }
                     else
                     {
@@ -129,36 +146,51 @@ public static class HospitalTexture
                             c *= (1f - 0.075f * k);
                         }
 
-                        // 釉面细麻点
+                        // 釉面细麻点 + 霉点
                         float speck = Hash(x, y, 13);
-                        if (speck > 0.955f) c *= 0.90f;
+                        if (speck > 0.845f) c *= 0.84f;
+                        if (speck > 0.978f) c = Color.Lerp(c, new Color(0.13f, 0.15f, 0.11f), 0.55f);
                     }
                 }
 
-                // 老化的低频污渍：柔和压暗，不做硬边
+                // 老化的低频污渍：整体压暗、扩大覆盖面，不做硬边
                 float age = Fbm(u, v, 5, 4, 201);
                 float flow = Fbm(u * 1.4f, v * 0.6f, 23, 2, 211);
-                float dirty = Mathf.Clamp01((age - 0.42f) * 1.1f + (flow - 0.55f) * 0.55f);
+                float dirty = Mathf.Clamp01((age - 0.24f) * 1.25f + (flow - 0.32f) * 0.75f);
                 if (dirty > 0.02f)
                 {
-                    c = Color.Lerp(c, c * new Color(0.70f, 0.71f, 0.66f), Mathf.Clamp01(dirty) * 0.85f);
+                    c = Color.Lerp(c, c * new Color(0.60f, 0.61f, 0.56f), Mathf.Clamp01(dirty) * 1.0f);
                 }
 
-                // 天花板渗水：顶部往下拖的黄褐色水痕
+                // 墙面流挂：从砖缝往下拖的深色细流
+                float runs = Fbm(u * 14f, v * 1.2f, 34, 3, 217);
+                if (runs > 0.66f)
+                    c = Color.Lerp(c, new Color(0.20f, 0.19f, 0.15f), Mathf.Clamp01((runs - 0.66f) * 3.2f) * 0.55f);
+
+                // 干涸的血手印 / 抓痕：很少、很暗，不细看看不出来
+                float smear = Fbm(u * 10f, v * 1.8f, 44, 2, 355);
+                if (smear > 0.795f && v > vTrim && v < 0.86f)
+                    c = Color.Lerp(c, new Color(0.20f, 0.085f, 0.06f), Mathf.Clamp01((smear - 0.795f) * 2.6f) * 0.45f);
+
+                // 天花板渗水：顶部往下拖的黄褐色水痕，范围放宽
                 if (v > vTrim)
                 {
-                    float damp = Mathf.Clamp01((v - 0.88f) / 0.12f);
+                    float damp = Mathf.Clamp01((v - 0.74f) / 0.26f);
                     float streak2 = Fbm(u * 9f, v * 1.6f, 31, 3, 331);
-                    float water = damp * Mathf.Clamp01((streak2 - 0.30f) * 2.2f);
+                    float water = damp * Mathf.Clamp01((streak2 - 0.26f) * 2.4f);
                     if (water > 0.01f)
-                        c = Color.Lerp(c, new Color(0.30f, 0.27f, 0.19f), water * 0.55f);
+                        c = Color.Lerp(c, new Color(0.28f, 0.24f, 0.16f), water * 0.75f);
+                    float moldTop = Fbm(u * 6f, v * 2.2f, 27, 3, 337);
+                    if (moldTop > 0.72f)
+                        c = Color.Lerp(c, new Color(0.10f, 0.11f, 0.07f),
+                            Mathf.Clamp01((moldTop - 0.72f) * 2.8f) * 0.55f * damp);
                 }
 
-                // 瓷砖掉角/磕碰：极少量，只在砖边
+                // 瓷砖掉角/磕碰：更多，只在砖边
                 if (v > vTrim)
                 {
                     float chip = Hash(x / 7, y / 7, 307);
-                    if (chip > 0.992f) c = Color.Lerp(c, new Color(0.52f, 0.50f, 0.45f), 0.55f);
+                    if (chip > 0.972f) c = Color.Lerp(c, new Color(0.50f, 0.47f, 0.40f), 0.62f);
                 }
 
                 px[y * Size + x] = ToColor32(c);
@@ -201,17 +233,29 @@ public static class HospitalTexture
                 if (edge < 0.006f)
                     c = Color.Lerp(c, new Color(0.330f, 0.335f, 0.315f), 0.70f);
 
-                // 大块柔和污渍
+                // 大块污渍：成片发黑，重度
                 float stain = Fbm(u, v, 4, 3, 411);
-                if (stain > 0.50f)
+                if (stain > 0.34f)
                 {
-                    float k = Mathf.Clamp01((stain - 0.50f) * 1.7f);
-                    c = Color.Lerp(c, c * new Color(0.62f, 0.63f, 0.58f), k * 0.7f);
+                    float k = Mathf.Clamp01((stain - 0.34f) * 1.55f);
+                    c = Color.Lerp(c, c * new Color(0.55f, 0.56f, 0.50f), k * 0.88f);
                 }
 
-                // 鞋印/划痕：极淡的短线
+                // 积水 / 湿痕：压暗、稍偏冷
+                float wet = Fbm(u * 2.1f, v * 2.3f, 7, 3, 431);
+                if (wet > 0.575f)
+                {
+                    float k = Mathf.Clamp01((wet - 0.575f) * 2.4f);
+                    c = Color.Lerp(c, new Color(0.255f, 0.275f, 0.255f), k * 0.55f);
+                }
+
+                // 裂缝：细、断续、发黑
+                float ridge = Mathf.Abs(Fbm(u * 3.3f, v * 1.7f, 13, 3, 441) - 0.5f);
+                if (ridge < 0.010f) c *= 0.42f;
+
+                // 鞋印 / 担架轮拖痕：更密
                 float scuff = Fbm(u * 3f, v * 1f, 40, 2, 421);
-                if (scuff > 0.845f) c *= 0.90f;
+                if (scuff > 0.70f) c *= Mathf.Lerp(0.90f, 0.74f, Mathf.Clamp01((scuff - 0.70f) * 3f));
 
                 px[y * Size + x] = ToColor32(c);
             }
@@ -242,24 +286,27 @@ public static class HospitalTexture
                 Color c;
                 if (seam)
                 {
-                    c = new Color(0.605f, 0.600f, 0.552f);
+                    c = new Color(0.505f, 0.500f, 0.455f);
                 }
                 else
                 {
                     float n = Fbm(u, v, 8, 3, 501);
-                    c = baseC * (0.95f + n * 0.10f);
+                    c = baseC * (0.93f + n * 0.11f);
 
                     float hole = Hash(x, y, 511);
-                    if (hole > 0.935f) c *= 0.86f;
+                    if (hole > 0.880f) c *= 0.82f;
                 }
 
-                // 渗水黄斑：柔和
+                // 渗水黄斑 + 霉点：范围大、更深
                 float stain = Fbm(u, v, 4, 4, 521);
-                if (stain > 0.585f)
+                if (stain > 0.40f)
                 {
-                    float k = Mathf.Clamp01((stain - 0.585f) * 1.6f);
-                    c = Color.Lerp(c, new Color(0.585f, 0.520f, 0.370f), k * 0.55f);
+                    float k = Mathf.Clamp01((stain - 0.40f) * 1.7f);
+                    c = Color.Lerp(c, new Color(0.55f, 0.48f, 0.33f), k * 0.78f);
                 }
+                float mold = Fbm(u * 5f, v * 4f, 21, 3, 527);
+                if (mold > 0.66f)
+                    c = Color.Lerp(c, new Color(0.26f, 0.26f, 0.20f), Mathf.Clamp01((mold - 0.66f) * 2.6f) * 0.55f);
 
                 px[y * Size + x] = ToColor32(c);
             }
@@ -288,19 +335,19 @@ public static class HospitalTexture
 
                 // 掉漆露底
                 float chip = Fbm(u, v, 5, 4, 611);
-                if (chip > 0.720f)
+                if (chip > 0.600f)
                 {
-                    float k = Mathf.Clamp01((chip - 0.720f) * 3.0f);
-                    c = Color.Lerp(c, new Color(0.470f, 0.480f, 0.445f), k * 0.85f);
+                    float k = Mathf.Clamp01((chip - 0.600f) * 2.8f);
+                    c = Color.Lerp(c, new Color(0.455f, 0.465f, 0.430f), k * 0.92f);
                 }
 
                 // 锈斑
                 float rust = Fbm(u, v, 8, 3, 621);
-                if (rust > 0.815f)
-                    c = Color.Lerp(c, new Color(0.395f, 0.235f, 0.115f), Mathf.Clamp01((rust - 0.815f) * 3.0f) * 0.80f);
+                if (rust > 0.660f)
+                    c = Color.Lerp(c, new Color(0.370f, 0.215f, 0.100f), Mathf.Clamp01((rust - 0.660f) * 3.2f) * 0.90f);
 
-                // 底部踢脚线一段深色
-                if (v < 0.075f) c = Color.Lerp(c, new Color(0.105f, 0.115f, 0.100f), 0.75f);
+                // 底部踢脚线一段深色 + 湿污
+                if (v < 0.120f) c = Color.Lerp(c, new Color(0.085f, 0.095f, 0.080f), 0.85f);
 
                 px[y * Size + x] = ToColor32(c);
             }
@@ -309,15 +356,92 @@ public static class HospitalTexture
     }
 
     // =====================================================================
+    // 血迹贴花：不规则分瓣 + 干涸圈 + 飞溅点，带 alpha
+    // =====================================================================
+    static Color32[] BuildBloodA() { return BuildBlood(611, 1.00f, 0f); }
+    static Color32[] BuildBloodB() { return BuildBlood(977, 0.82f, 1.7f); }
+
+    static Color32[] BuildBlood(int seed, float size, float phase)
+    {
+        Color32[] px = new Color32[Size * Size];
+        Color deep = new Color(0.170f, 0.020f, 0.016f);
+        Color mid = new Color(0.290f, 0.038f, 0.028f);
+        Color dry = new Color(0.135f, 0.048f, 0.030f);
+
+        for (int y = 0; y < Size; y++)
+        {
+            for (int x = 0; x < Size; x++)
+            {
+                float u = (x + 0.5f) / Size;
+                float v = (y + 0.5f) / Size;
+                float du = (u - 0.5f) * 2f / size;
+                float dv = (v - 0.5f) * 2f / size;
+                float r = Mathf.Sqrt(du * du + dv * dv);
+                float ang = Mathf.Atan2(dv, du);
+
+                float lobe = 0.105f * Mathf.Sin(ang * 3f + 1.10f + phase)
+                           + 0.062f * Mathf.Sin(ang * 5f - 0.40f + phase * 1.7f)
+                           + 0.040f * Mathf.Sin(ang * 9f + 2.30f - phase);
+                float warp = Fbm(u * 2.7f, v * 2.7f, 3, 4, seed) - 0.5f;
+                float rr = r + lobe + warp * 0.17f;
+
+                float a = 1f - Smooth01(0.54f, 0.93f, rr);
+                float rim = Smooth01(0.56f, 0.74f, rr) * (1f - Smooth01(0.78f, 0.94f, rr));
+                float grain = Fbm(u * 11f, v * 11f, 4, 3, seed + 37);
+                a *= 0.80f + 0.20f * grain;
+
+                Color c = rr < 0.42f
+                    ? Color.Lerp(deep, mid, Smooth01(0.10f, 0.42f, rr) * 0.65f)
+                    : Color.Lerp(mid, dry, Smooth01(0.42f, 0.85f, rr));
+                c = Color.Lerp(c, dry, rim * 0.55f) * (0.86f + 0.14f * grain);
+                a = Mathf.Clamp01(a);
+
+                // 飞溅：主斑外撒 7 颗小点
+                for (int k = 0; k < 7; k++)
+                {
+                    float sx = 0.5f + (Hash(k, 11, seed) - 0.5f) * 1.06f;
+                    float sy = 0.5f + (Hash(k, 23, seed) - 0.5f) * 1.06f;
+                    float rad = 0.010f + Hash(k, 31, seed) * 0.018f;
+                    float dx = u - sx, dy = v - sy;
+                    float d2 = dx * dx + dy * dy;
+                    if (d2 >= rad * rad) continue;
+                    float t = Mathf.Sqrt(d2) / rad;
+                    float sa = (1f - t) * (1f - t) * 1.25f;
+                    if (sa <= a) continue;
+                    a = Mathf.Clamp01(sa);
+                    c = Color.Lerp(c, mid, 0.55f);
+                }
+
+                // 贴花外圈归零，Quad 边界不会露方框
+                if (rr > 0.97f) a = 0f;
+
+                px[y * Size + x] = ToColor32(c, a);
+            }
+        }
+        return px;
+    }
+
+    static float Smooth01(float a, float b, float x)
+    {
+        float t = Mathf.Clamp01((x - a) / Mathf.Max(0.0001f, b - a));
+        return t * t * (3f - 2f * t);
+    }
+
+    // =====================================================================
     // 噪声
     // =====================================================================
     static Color32 ToColor32(Color c)
+    {
+        return ToColor32(c, 1f);
+    }
+
+    static Color32 ToColor32(Color c, float a)
     {
         return new Color32(
             (byte)Mathf.Clamp(Mathf.RoundToInt(c.r * 255f), 0, 255),
             (byte)Mathf.Clamp(Mathf.RoundToInt(c.g * 255f), 0, 255),
             (byte)Mathf.Clamp(Mathf.RoundToInt(c.b * 255f), 0, 255),
-            255);
+            (byte)Mathf.Clamp(Mathf.RoundToInt(a * 255f), 0, 255));
     }
 
     static float Fbm(float u, float v, int period, int octaves, int seed)

@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 /// <summary>
 /// 41×41 三层废弃医院的唯一几何源。
@@ -16,7 +16,7 @@ public static class GridSpec
     public const float NetH = 3.9f;                  // 净高
     public const float SlabThickness = 0.3f;         // 楼板厚
     public const float RailH = 1.1f;                 // 护栏高
-    public const float DoorHeight = 2.1f;            // 门洞高
+    public const float DoorHeight = 2.4f;            // 门洞高
     public const float AtriumOpeningHeight = NetH;   // 中庭开口通高（主梯要从北开口穿到 F2）
 
     // ---- 层号：沿用方案（B1=2，F1=0，F2=1）----
@@ -182,9 +182,9 @@ public static class GridSpec
     public static readonly Rect MainStairDown = new Rect(39f, 32f, 4f, 7f);
     public static readonly Rect MainBridge = new Rect(44f, 39f, 6f, 4f);
     public static readonly Rect MainNotch = new Rect(39f, 50f, 4f, 2f);
-    public static readonly Rect EdgeStairWellNW = new Rect(4f, 9.4f, 4f, 4.6f);
+    public static readonly Rect EdgeStairWellNW = new Rect(4f, 9.4f, 4f, 5.2f);
     // SE 踏步从 z76 升到 z70，井洞必须跟到 z70，否则梯顶 2m 埋在 F2 楼板下
-    public static readonly Rect EdgeStairWellSE = new Rect(73f, 70f, 4f, 4.8f);
+    public static readonly Rect EdgeStairWellSE = new Rect(73f, 69.4f, 4f, 5.4f);
     // 边梯下行井：NW 从 z16 往 z10 降（F1 房口在南端 z16），SE 从 x70 往 x76 降（F1 房口在西端 x70）
     public static readonly Rect EdgeStairWellNWDown = new Rect(8f, 14f, 6f, 2f);
     public static readonly Rect EdgeStairWellSEDown = new Rect(67f, 74f, 6f, 2f);
@@ -200,6 +200,36 @@ public static class GridSpec
     public static readonly Rect MainLanding = new Rect(38f, 39f, 6f, 4f);
     public static readonly Rect MainElevator = new Rect(44f, 39f, 4f, 4f);
     public const int VirtualNodesPerLink = 3;
+
+    // ---- 禁放区：所有楼梯、梯井、平台、桥面（世界坐标）----
+    // 柜子/燃料/钥匙都不要落进这些地方，否则就是「立在大楼梯上」「刷在栏杆中间」。
+    static readonly Rect[] StairZones =
+    {
+        MainStairUp, MainStairDown, MainLanding, MainBridge, MainNotch,
+        new Rect(4f, 4f, 6f, 6f), new Rect(72f, 72f, 6f, 6f),
+        new Rect(6f, 10f, 2f, 6f), new Rect(70f, 76f, 6f, 2f),
+        EdgeStairWellNW, EdgeStairWellSE, EdgeStairWellNWDown, EdgeStairWellSEDown,
+        EdgeStairWellNWHead, EdgeStairWellSEHead,
+    };
+
+    public static bool InStairZone(Vector3 world, float margin)
+    {
+        for (int i = 0; i < StairZones.Length; i++)
+        {
+            Rect r = StairZones[i];
+            if (world.x > r.xMin - margin && world.x < r.xMax + margin &&
+                world.z > r.yMin - margin && world.z < r.yMax + margin) return true;
+        }
+        return false;
+    }
+
+    // 中庭 32..50 在 F1/F2 是挑空（只有楼梯岛板和桥有地面），B1 才有整块地板。
+    public static bool InAtriumVoid(Vector3 world, float margin)
+    {
+        Rect r = AtriumVoid;
+        return world.x > r.xMin - margin && world.x < r.xMax + margin &&
+               world.z > r.yMin - margin && world.z < r.yMax + margin;
+    }
 
     // ---- 坐标换算 ----
     public static Vector3 CellCenter(int x, int z, float y = 0f)

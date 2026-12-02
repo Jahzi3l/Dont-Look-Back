@@ -62,6 +62,7 @@ public partial class ChaserRig : MonoBehaviour
     bool sightOn;
     float sightK;
     float attackTimer;
+    int actionStyle;   // 0=挥砍 1=突进 2=横扫
     public const float AttackDuration = 1.20f;
     const float attackDur = AttackDuration;
     // 刀落到最低点的那一拍；伤害等到这一拍再结算，才对得上动作
@@ -376,6 +377,13 @@ public partial class ChaserRig : MonoBehaviour
     /// <summary>只起手挥刀，不附带硬直；伤害由 MazeChaser 在刀落下的那一拍结算。</summary>
     public void PlaySwing()
     {
+        PlaySwing(0);
+    }
+
+    /// <summary>按招式起手：0=过顶挥砍，1=低身突进，2=横扫。</summary>
+    public void PlaySwing(int style)
+    {
+        actionStyle = Mathf.Clamp(style, 0, 2);
         attackTimer = attackDur;
         sightOn = false;
     }
@@ -427,6 +435,9 @@ public partial class ChaserRig : MonoBehaviour
 
         if (attackTimer > 0f)
         {
+            if (actionStyle == 1) { UpdateLungePose(w); return; }
+            if (actionStyle == 2) { UpdateSweepPose(w); return; }
+
             // 1.2 秒：举刀过顶 → 顶点停一拍 → 全力劈下 → 落点定住 → 收势
             float a = 1f - attackTimer / attackDur;
             float armX, foreX, wpnX, leanX;
@@ -504,6 +515,100 @@ public partial class ChaserRig : MonoBehaviour
         headPivot.localRotation = Quaternion.Slerp(headPivot.localRotation, Quaternion.Euler(16f, Mathf.Sin(r * Mathf.PI * 2f) * 3f, -5f), hold);
         legL.localRotation = Quaternion.Slerp(legL.localRotation, Quaternion.Euler(-6f, 0f, -8f), hold);
         legR.localRotation = Quaternion.Slerp(legR.localRotation, Quaternion.Euler(6f, 0f, 8f), hold);
+    }
+
+    // =====================================================================
+    // 突进 / 横扫的起手姿态（复用同一条 1.2 秒时间轴）
+    // =====================================================================
+    void UpdateLungePose(float w)
+    {
+        float a = 1f - attackTimer / attackDur;
+        float armX, foreX, wpnX, leanX;
+
+        if (a < 0.30f)
+        {
+            // 下伏蓄力：刀收在身侧，人整个压下去
+            float u = Mathf.SmoothStep(0f, 1f, a / 0.30f);
+            armX = Mathf.Lerp(-12f, -96f, u);
+            foreX = Mathf.Lerp(-22f, -64f, u);
+            wpnX = Mathf.Lerp(0f, -34f, u);
+            leanX = Mathf.Lerp(9f, 44f, u);
+        }
+        else if (a < 0.55f)
+        {
+            // 扑出去：刀贴着身体捅向前，躯干压到最低
+            float u = Mathf.SmoothStep(0f, 1f, (a - 0.30f) / 0.25f);
+            armX = Mathf.Lerp(-96f, -58f, u);
+            foreX = Mathf.Lerp(-64f, -4f, u);
+            wpnX = Mathf.Lerp(-34f, 16f, u);
+            leanX = Mathf.Lerp(44f, 58f, u);
+        }
+        else
+        {
+            // 收势：慢慢直起来，留出被绕背后的空档
+            float u = Mathf.SmoothStep(0f, 1f, (a - 0.55f) / 0.45f);
+            armX = Mathf.Lerp(-58f, -12f, u);
+            foreX = Mathf.Lerp(-4f, -22f, u);
+            wpnX = Mathf.Lerp(16f, 0f, u);
+            leanX = Mathf.Lerp(58f, 9f, u);
+        }
+
+        armL.localRotation = Quaternion.Slerp(armL.localRotation, Quaternion.Euler(armX, 0f, -14f), w);
+        foreL.localRotation = Quaternion.Slerp(foreL.localRotation, Quaternion.Euler(foreX, 0f, 0f), w);
+        weaponPivot.localRotation = Quaternion.Slerp(weaponPivot.localRotation, weaponBaseRot * Quaternion.Euler(wpnX, 0f, 0f), w);
+        torsoPivot.localRotation = Quaternion.Slerp(torsoPivot.localRotation, Quaternion.Euler(leanX, 0f, 0f), w);
+        headPivot.localRotation = Quaternion.Slerp(headPivot.localRotation, Quaternion.Euler(-leanX * 0.35f - 6f, 0f, 0f), w);
+        armR.localRotation = Quaternion.Slerp(armR.localRotation, Quaternion.Euler(30f, 0f, 18f), w);
+        foreR.localRotation = Quaternion.Slerp(foreR.localRotation, Quaternion.Euler(-20f, 0f, 0f), w);
+
+        float crouch = Mathf.Clamp01(1f - Mathf.Abs(a - 0.5f) * 2.4f);
+        legL.localRotation = Quaternion.Slerp(legL.localRotation, Quaternion.Euler(-46f * crouch, 0f, -6f), w);
+        legR.localRotation = Quaternion.Slerp(legR.localRotation, Quaternion.Euler(38f * crouch, 0f, 6f), w);
+    }
+
+    void UpdateSweepPose(float w)
+    {
+        float a = 1f - attackTimer / attackDur;
+        float yaw, armZ, wpnY, leanY;
+
+        if (a < 0.36f)
+        {
+            // 把刀拉到身体一侧，腰跟着拧
+            float u = Mathf.SmoothStep(0f, 1f, a / 0.36f);
+            yaw = Mathf.Lerp(0f, -62f, u);
+            armZ = Mathf.Lerp(-14f, -96f, u);
+            wpnY = Mathf.Lerp(0f, -58f, u);
+            leanY = Mathf.Lerp(0f, -26f, u);
+        }
+        else if (a < 0.66f)
+        {
+            // 横着扫过去：腰、肩、刀一起转
+            float u = Mathf.SmoothStep(0f, 1f, (a - 0.36f) / 0.30f);
+            yaw = Mathf.Lerp(-62f, 74f, u);
+            armZ = Mathf.Lerp(-96f, 46f, u);
+            wpnY = Mathf.Lerp(-58f, 66f, u);
+            leanY = Mathf.Lerp(-26f, 34f, u);
+        }
+        else
+        {
+            float u = Mathf.SmoothStep(0f, 1f, (a - 0.66f) / 0.34f);
+            yaw = Mathf.Lerp(74f, 0f, u);
+            armZ = Mathf.Lerp(46f, -14f, u);
+            wpnY = Mathf.Lerp(66f, 0f, u);
+            leanY = Mathf.Lerp(34f, 0f, u);
+        }
+
+        armL.localRotation = Quaternion.Slerp(armL.localRotation, Quaternion.Euler(-26f, yaw * 0.5f, armZ), w);
+        foreL.localRotation = Quaternion.Slerp(foreL.localRotation, Quaternion.Euler(-30f, 0f, 0f), w);
+        weaponPivot.localRotation = Quaternion.Slerp(weaponPivot.localRotation, weaponBaseRot * Quaternion.Euler(0f, wpnY, 0f), w);
+        torsoPivot.localRotation = Quaternion.Slerp(torsoPivot.localRotation, Quaternion.Euler(16f, leanY, 0f), w);
+        headPivot.localRotation = Quaternion.Slerp(headPivot.localRotation, Quaternion.Euler(-10f, leanY * 0.6f, 0f), w);
+        armR.localRotation = Quaternion.Slerp(armR.localRotation, Quaternion.Euler(-20f, 0f, 34f), w);
+        foreR.localRotation = Quaternion.Slerp(foreR.localRotation, Quaternion.Euler(-14f, 0f, 0f), w);
+
+        // 横扫时两腿分得更开，重心压低一点
+        legL.localRotation = Quaternion.Slerp(legL.localRotation, Quaternion.Euler(-14f, 0f, -12f), w);
+        legR.localRotation = Quaternion.Slerp(legR.localRotation, Quaternion.Euler(12f, 0f, 12f), w);
     }
 
     // =====================================================================

@@ -99,6 +99,22 @@ public class MazeHazard : MonoBehaviour
         return h;
     }
 
+    // 贴墙版本：pos 是地面点（物体原点在地面），yaw 决定正面朝向。
+    public static MazeHazard CreateAt(HazardKind kind, int layer, Vector3 groundPos, float yaw, int index, Transform parent)
+    {
+        GameObject go = new GameObject(kind + "_" + index + "_L" + layer);
+        go.transform.SetParent(parent, false);
+        go.transform.position = groundPos;
+        go.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+
+        MazeHazard h = go.AddComponent<MazeHazard>();
+        h.Kind = kind;
+        h.Layer = layer;
+        h.Index = index;
+        h.BuildVisual();
+        return h;
+    }
+
     void BuildVisual()
     {
         var metal = MakeMat(new Color(0.28f, 0.29f, 0.30f), 0f);
@@ -109,10 +125,12 @@ public class MazeHazard : MonoBehaviour
         switch (Kind)
         {
             case HazardKind.Breaker:
-                Box(transform, "Cabinet", new Vector3(0f, 1.05f, 0f), new Vector3(0.95f, 1.25f, 0.55f), rust);
-                Box(transform, "Stripe", new Vector3(0f, 1.28f, 0.28f), new Vector3(0.96f, 0.16f, 0.02f), yellow);
-                Box(transform, "Handle", new Vector3(0.42f, 1.05f, 0.30f), new Vector3(0.05f, 0.35f, 0.05f), metal);
-                Box(transform, "Lamp", new Vector3(-0.30f, 1.62f, 0f), new Vector3(0.16f, 0.16f, 0.16f), yellow);
+                // 柜体落地：原来中心在 1.05、底面离地 0.42，底下只靠一根引线管撑着，
+                // 看起来像一个大箱子浮在走廊里。改成整柜落地，引线三件套一并去掉。
+                Box(transform, "Cabinet", new Vector3(0f, 0.625f, 0f), new Vector3(0.95f, 1.25f, 0.55f), rust);
+                Box(transform, "Stripe", new Vector3(0f, 1.12f, 0.28f), new Vector3(0.96f, 0.16f, 0.02f), yellow);
+                Box(transform, "Handle", new Vector3(0.42f, 0.65f, 0.30f), new Vector3(0.05f, 0.35f, 0.05f), metal);
+                Box(transform, "Lamp", new Vector3(-0.30f, 1.20f, 0f), new Vector3(0.16f, 0.16f, 0.16f), yellow);
                 break;
             case HazardKind.Oxygen:
                 Cyl(transform, "Tank", new Vector3(0.42f, 0.70f, 0f), new Vector3(0.34f, 0.70f, 0.34f), white);
@@ -138,6 +156,8 @@ public class MazeHazard : MonoBehaviour
     {
         if (IsUsed) return;
         IsUsed = true;
+        MazeAudio.At(Kind == HazardKind.Breaker ? MazeAudio.Sfx.Breaker : MazeAudio.Sfx.Hazard,
+            transform.position + Vector3.up * 0.9f, 0.95f);
         StartCoroutine(RunEffect());
     }
 

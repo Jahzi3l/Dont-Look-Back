@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -25,7 +25,7 @@ public class MazeDoor : MonoBehaviour
 
     [Header("门体")]
     public float doorWidth = 1.9f;
-    public float doorHeight = 2.18f;
+    public float doorHeight = 2.48f;
     public bool startOpen = true;
     public float openSeconds = 0.42f;
     // corridorDir 指向走廊。开门时按开门者所站的一侧选方向：站走廊开向房间，站房间开向走廊；
@@ -71,6 +71,38 @@ public class MazeDoor : MonoBehaviour
     public Vector3 FocusPoint
     {
         get { return transform.position + Vector3.up * 1.1f; }
+    }
+
+    /// <summary>
+    /// 世界坐标包围盒是否压进门洞净空。门根在洞口中心、朝走廊偏 1m，
+    /// 所以只比圆心距离会漏——柜子 1.06 宽、床 1.9 宽，圆心离门 1.7m 时边缘照样堵门。
+    /// 这里按门洞平面算：横向 = 门宽；进深 = 门根偏移 1m + 整扇门宽（门扇 90° 全开需要
+    /// 1.88m 净空，旧的 0.95m 只够站人，柜子在内缩档 1.05m 上能把门顶死）。
+    /// </summary>
+    public static bool OverlapsOpening(Vector3 center, Vector3 half, float pad)
+    {
+        for (int i = 0; i < All.Count; i++)
+        {
+            MazeDoor d = All[i];
+            if (d == null) continue;
+            Vector3 dp = d.transform.position;
+            if (Mathf.Abs(dp.y - center.y) > 2.2f) continue;
+
+            Vector3 dir = new Vector3(d.corridorDir.x, 0f, d.corridorDir.z);
+            if (dir.sqrMagnitude < 0.0001f) dir = Vector3.forward;
+            dir.Normalize();
+            Vector3 along = Vector3.Cross(Vector3.up, dir);   // 门洞平面内、沿门宽的方向
+            Vector3 delta = new Vector3(center.x - dp.x, 0f, center.z - dp.z);
+
+            float du = Vector3.Dot(delta, along);
+            float dd = Vector3.Dot(delta, dir);
+            float ru = Mathf.Abs(along.x) * half.x + Mathf.Abs(along.z) * half.z;
+            float rd = Mathf.Abs(dir.x) * half.x + Mathf.Abs(dir.z) * half.z;
+
+            if (Mathf.Abs(du) <= d.doorWidth * 0.5f + ru + pad &&
+                Mathf.Abs(dd) <= rd + 1.0f + d.doorWidth) return true;
+        }
+        return false;
     }
 
     void Awake()
@@ -147,6 +179,8 @@ public class MazeDoor : MonoBehaviour
     public void SetOpen(bool open, bool instant)
     {
         if (open && IsJammed) return;
+        if (!instant && targetOpen != open)
+            MazeAudio.At(open ? MazeAudio.Sfx.DoorOpen : MazeAudio.Sfx.DoorClose, FocusPoint, 0.8f);
         targetOpen = open;
         if (instant)
         {
