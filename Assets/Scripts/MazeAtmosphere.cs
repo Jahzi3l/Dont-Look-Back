@@ -10,7 +10,7 @@ public static class MazeAtmosphere
 {
     // 冷灰蓝的极低环境光：只够看清 2~3 米内的轮廓。
     public static readonly Color Ambient = new Color(0.062f, 0.070f, 0.084f);
-    public static readonly Color FogColor = new Color(0.010f, 0.012f, 0.016f);
+    public static readonly Color FogColor = new Color(0.018f, 0.020f, 0.026f);
     public static readonly Color Background = new Color(0.007f, 0.008f, 0.011f);
     public const float FogDensity = 0.022f;
     public const float ShadowDistance = 28f;

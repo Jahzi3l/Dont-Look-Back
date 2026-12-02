@@ -121,9 +121,9 @@ public class MazeAudio : MonoBehaviour
         float gap = Mathf.Lerp(1.05f, 0.42f, threat);
         if (seen) gap *= 0.85f;
         beatTimer -= dt;
-        if (beatTimer <= 0f)
+        if (dist < 21f && beatTimer <= 0f)
         {
-            float vol = Mathf.Clamp01(0.12f + 0.55f * threat + (seen ? 0.12f : 0f));
+            float vol = Mathf.Clamp01(0.55f * threat + (seen ? 0.12f : 0f));
             beatSrc.PlayOneShot(thumpClip, lub ? vol : vol * 0.72f);
             if (lub) { beatTimer = gap * 0.34f; lub = false; }
             else { beatTimer = gap * 0.66f; lub = true; }

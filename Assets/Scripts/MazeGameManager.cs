@@ -10,7 +10,6 @@ public class MazeGameManager : MonoBehaviour
     public Material coinMaterial;
     static Material coinTipMaterial;
 
-    public float startTime = 150f;
     public int coinCount = 18;
     public float coinPickupRadius = 0.9f;
     [Tooltip("电池之间按走路距离算的最小间距（米），越大铺得越散")]
@@ -84,7 +83,7 @@ public float spawnMaxFrac = 0.85f;
     public float skillSilenceSeconds = 8f;
 
 
-    public float TimeLeft { get; private set; }
+    private float graceTimer;
     public float Elapsed { get; private set; }
     public int CoinsCollected { get; private set; }
     public int Hearts { get; private set; }
@@ -96,10 +95,19 @@ public float spawnMaxFrac = 0.85f;
     public bool AbilityFull { get { return abilityCharge01 >= 0.999f; } }
 
     private Transform coinRoot;
+    private Transform keyRoot;
     private Transform roofRoot;
     private Transform chaserRoot;
     private readonly List<Transform> coins = new List<Transform>();
+    private readonly List<Transform> keys = new List<Transform>();
     private readonly List<MazeChaser> chasers = new List<MazeChaser>();
+
+    // ===== 密钥：两把，锁住安全出口 =====
+    const int KeysNeeded = 2;
+    int keysCollected;
+    bool keyWakeDone;
+    float keyLockToastCd;
+    Material keyMaterial;
 
     // ===== B1 备用发电机 / 供电 =====
     const int GenLayer = 2;
@@ -325,8 +333,8 @@ void StartNewGame()
         HasWon = false;
         IsPlaying = true;
         LoseReason = LoseCause.None;
-        TimeLeft = startTime;
         Elapsed = 0f;
+        graceTimer = 10f;
         CoinsCollected = 0;
         power.Reset();
         powerOn = false;
@@ -387,6 +395,7 @@ void StartNewGame()
         else if (player != null) MazeChaser.RebuildField(player.transform.position);
 
         RebuildCoins(spawn);
+        BuildKeys(spawn);
         if (propsRoot == null) { var propsGo = new GameObject("Props"); propsRoot = propsGo.transform; }
         for (int pl = 0; pl < 3; pl++) MazeProps.Build(propsRoot, pl);
         BuildHazards();
@@ -2042,48 +2051,97 @@ Vector3 PickSpawnCell()
     void BuildPowerLamps()
     {
         lampHoodLitMat = MakeGateMaterial(new Color(0.55f, 0.52f, 0.42f), new Color(0.95f, 0.82f, 0.52f));
+        const int lampsPerLayer = 22;
         for (int layer = 0; layer < 3; layer++)
         {
-            int count = 0;
-            for (int x = 3; x < gridW - 3 && count < 14; x += 6)
+            // 该层的静态可走格；灯只落在「至少两条边可走」的走廊 / 交叉口。
+            bool[,] open = MazeChaser.OpenGridAt(layer);
+            List<Vector2Int> cand = new List<Vector2Int>();
+            for (int x = 3; x < gridW - 3; x++)
             {
-                for (int y = 3; y < gridH - 3 && count < 14; y += 6)
+                for (int y = 3; y < gridH - 3; y++)
                 {
-                    if (!MazeChaser.OpenGrid[x, y]) continue;
+                    if (!open[x, y]) continue;
                     int openN = 0;
-                    if (MazeChaser.OpenGrid[x + 1, y]) openN++;
-                    if (MazeChaser.OpenGrid[x - 1, y]) openN++;
-                    if (MazeChaser.OpenGrid[x, y + 1]) openN++;
-                    if (MazeChaser.OpenGrid[x, y - 1]) openN++;
+                    if (open[x + 1, y]) openN++;
+                    if (open[x - 1, y]) openN++;
+                    if (open[x, y + 1]) openN++;
+                    if (open[x, y - 1]) openN++;
                     if (openN < 2) continue;
-
-                    Vector3 p = MazeChaser.CellCenter(layer, x, y);
-                    p.y = MazeChaser.FloorY(layer) + 2.2f;
-
-                    GameObject lampGo = new GameObject("PowerLamp_" + layer + "_" + count);
-                    lampGo.transform.SetParent(transform, false);
-                    lampGo.transform.position = p;
-                    Light lamp = lampGo.AddComponent<Light>();
-                    lamp.type = LightType.Point;
-                    lamp.color = new Color(1f, 0.93f, 0.78f);
-                    lamp.range = 8.5f;
-                    lamp.intensity = 0.85f;
-                    lamp.shadows = LightShadows.None;
-
-                    GameObject hood = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    hood.name = "Hood";
-                    hood.transform.SetParent(lampGo.transform, false);
-                    hood.transform.localPosition = new Vector3(0f, 0.12f, 0f);
-                    hood.transform.localScale = new Vector3(0.40f, 0.10f, 0.40f);
-                    Destroy(hood.GetComponent<Collider>());
-                    Renderer hr = hood.GetComponent<Renderer>();
-                    hr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    hr.receiveShadows = false;
-
-                    power.AddLamp(lamp, hr, lampHoodLitMat);
-                    count++;
+                    cand.Add(new Vector2Int(x, y));
                 }
             }
+
+            // 四象限先各取一盏（离象限中心最近的候选格），再按「离已选灯最远」补满：
+            // 灯铺满整层，而不是像旧逻辑那样全挤在西侧三列。
+            List<Vector2Int> picked = new List<Vector2Int>();
+            for (int q = 0; q < 4; q++)
+            {
+                int qx = (q % 2 == 0) ? (gridW / 4) : (gridW * 3 / 4);
+                int qy = (q / 2 == 0) ? (gridH / 4) : (gridH * 3 / 4);
+                Vector2Int best = new Vector2Int(-1, -1);
+                float bestD = float.MaxValue;
+                for (int i = 0; i < cand.Count; i++)
+                {
+                    Vector2Int c = cand[i];
+                    if ((c.x < gridW / 2) != (qx < gridW / 2)) continue;
+                    if ((c.y < gridH / 2) != (qy < gridH / 2)) continue;
+                    float d = (c.x - qx) * (c.x - qx) + (c.y - qy) * (c.y - qy);
+                    if (d < bestD) { bestD = d; best = c; }
+                }
+                if (best.x >= 0 && !picked.Contains(best)) picked.Add(best);
+            }
+            while (picked.Count < lampsPerLayer && picked.Count < cand.Count)
+            {
+                Vector2Int best = new Vector2Int(-1, -1);
+                float bestD = -1f;
+                for (int i = 0; i < cand.Count; i++)
+                {
+                    Vector2Int c = cand[i];
+                    if (picked.Contains(c)) continue;
+                    float d = float.MaxValue;
+                    for (int k = 0; k < picked.Count; k++)
+                    {
+                        float dx = c.x - picked[k].x;
+                        float dy = c.y - picked[k].y;
+                        d = Mathf.Min(d, dx * dx + dy * dy);
+                    }
+                    if (d > bestD) { bestD = d; best = c; }
+                }
+                if (best.x < 0) break;
+                picked.Add(best);
+            }
+
+            for (int i = 0; i < picked.Count; i++)
+            {
+                int x = picked[i].x;
+                int y = picked[i].y;
+                Vector3 p = MazeChaser.CellCenter(layer, x, y);
+                p.y = MazeChaser.FloorY(layer) + 2.2f;
+
+                GameObject lampGo = new GameObject("PowerLamp_" + layer + "_" + i);
+                lampGo.transform.SetParent(transform, false);
+                lampGo.transform.position = p;
+                Light lamp = lampGo.AddComponent<Light>();
+                lamp.type = LightType.Point;
+                lamp.color = new Color(1f, 0.93f, 0.78f);
+                lamp.range = 10.5f;
+                lamp.intensity = 1.15f;
+                lamp.shadows = LightShadows.None;
+
+                GameObject hood = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                hood.name = "Hood";
+                hood.transform.SetParent(lampGo.transform, false);
+                hood.transform.localPosition = new Vector3(0f, 0.12f, 0f);
+                hood.transform.localScale = new Vector3(0.40f, 0.10f, 0.40f);
+                Destroy(hood.GetComponent<Collider>());
+                Renderer hr = hood.GetComponent<Renderer>();
+                hr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                hr.receiveShadows = false;
+
+                power.AddLamp(lamp, hr, lampHoodLitMat);
+            }
+
         }
     }
 
@@ -2891,17 +2949,6 @@ Vector3 PickSpawnCell()
         mazeAudio.Bind(player != null ? player.transform : null, chasers.Count > 0 ? chasers[0] : null);
     }
 
-    /// <summary>时间加压：每 30 秒 +0.25 m/s，到 8.5 封顶，始终低于玩家冲刺。</summary>
-    void UpdateChaserPressure()
-    {
-        float ramp = Mathf.Min(chaserSpeed + Mathf.Floor(Elapsed / 30f) * 0.25f, 8.5f);
-        float scale = ramp / Mathf.Max(0.01f, chaserSpeed);
-        for (int i = 0; i < chasers.Count; i++)
-        {
-            if (chasers[i] != null) chasers[i].SpeedScale = scale;
-        }
-    }
-
     /// <summary>恐惧红晕：越近越红，被看见时脉动加快。</summary>
     void DrawFearOverlay()
     {
@@ -3129,6 +3176,136 @@ Vector3 PickSpawnCell()
         if (shieldFlash > 0f) shieldFlash -= Time.deltaTime;
         if (skillFlash > 0f) skillFlash -= Time.deltaTime;
         if (skillToast > 0f) skillToast -= Time.deltaTime;
+    }
+
+    // ===== 密钥 =====
+    void BuildKeys(Vector3 spawnPos)
+    {
+        if (keyRoot != null) Destroy(keyRoot.gameObject);
+        keyRoot = null;
+        keys.Clear();
+        keysCollected = 0;
+        keyWakeDone = false;
+        keyLockToastCd = 0f;
+
+        List<Vector2Int> route = BuildMainRoute(spawnPos);
+        if (route.Count < 4)
+        {
+            Debug.LogWarning("[Keys] 主路线太短/不连通，密钥没有生成");
+            return;
+        }
+
+        GameObject root = new GameObject("Keys");
+        root.transform.SetParent(transform, false);
+        keyRoot = root.transform;
+
+        if (keyMaterial == null)
+        {
+            Shader sh = Shader.Find("Standard");
+            keyMaterial = new Material(sh != null ? sh : Shader.Find("Sprites/Default"));
+            keyMaterial.color = new Color(0.16f, 0.92f, 1f);
+            if (sh != null)
+            {
+                keyMaterial.EnableKeyword("_EMISSION");
+                keyMaterial.SetColor("_EmissionColor", new Color(0.10f, 0.60f, 0.68f));
+            }
+        }
+
+        int i30 = Mathf.Clamp(Mathf.RoundToInt(route.Count * 0.30f), 1, route.Count - 2);
+        int i70 = Mathf.Clamp(Mathf.RoundToInt(route.Count * 0.70f), 1, route.Count - 2);
+        if (i70 - i30 < 2)
+        {
+            i70 = Mathf.Min(route.Count - 2, i30 + Mathf.Max(2, route.Count / 5));
+            i30 = Mathf.Max(1, Mathf.Min(i30, i70 - 2));
+        }
+
+        Vector2Int a = route[i30];
+        Vector2Int b = route[i70];
+        SpawnKeyAt(a.x, a.y, "Key_A");
+        SpawnKeyAt(b.x, b.y, "Key_B");
+        Debug.Log("[Keys] 生成 " + keys.Count + " 把 · 主路线 " + route.Count + " 格 · A("
+            + a.x + "," + a.y + ") B(" + b.x + "," + b.y + ")");
+    }
+
+    List<Vector2Int> BuildMainRoute(Vector3 spawnPos)
+    {
+        List<Vector2Int> route = new List<Vector2Int>();
+        int sx, sy, ex, ey;
+        if (!MazeChaser.WorldToCell(spawnPos, out sx, out sy)) return route;
+        if (!MazeChaser.WorldToCell(exitPos, out ex, out ey)) return route;
+        if (!MazeChaser.OpenGrid[sx, sy] || !MazeChaser.OpenGrid[ex, ey]) return route;
+
+        int[,] dist = BuildDistanceFrom(ex, ey);
+        if (dist[sx, sy] < 0) return route;
+
+        int cx = sx, cy = sy;
+        route.Add(new Vector2Int(cx, cy));
+        int guard = gridW * gridH;
+        while ((cx != ex || cy != ey) && guard-- > 0)
+        {
+            int cd = dist[cx, cy];
+            bool stepped = false;
+            for (int k = 0; k < 4; k++)
+            {
+                int nx = cx + (k == 0 ? 1 : k == 1 ? -1 : 0);
+                int ny = cy + (k == 2 ? 1 : k == 3 ? -1 : 0);
+                if (nx < 0 || ny < 0 || nx >= gridW || ny >= gridH) continue;
+                if (!MazeChaser.OpenGrid[nx, ny] || dist[nx, ny] != cd - 1) continue;
+                cx = nx; cy = ny; stepped = true; break;
+            }
+            if (!stepped) break;
+            route.Add(new Vector2Int(cx, cy));
+        }
+        return route;
+    }
+
+    void SpawnKeyAt(int x, int y, string keyName)
+    {
+        Vector3 p = CellCenter(x, y);
+        p.y = 0.78f;
+
+        GameObject key = new GameObject(keyName);
+        key.transform.SetParent(keyRoot, false);
+        key.transform.position = p;
+        key.transform.rotation = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
+
+        GameObject shaft = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        shaft.name = "Shaft";
+        shaft.transform.SetParent(key.transform, false);
+        shaft.transform.localScale = new Vector3(0.34f, 0.06f, 0.06f);
+        Collider sc = shaft.GetComponent<Collider>();
+        if (sc != null) Destroy(sc);
+        shaft.GetComponent<Renderer>().sharedMaterial = keyMaterial;
+
+        GameObject bow = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        bow.name = "Bow";
+        bow.transform.SetParent(key.transform, false);
+        bow.transform.localPosition = new Vector3(-0.20f, 0f, 0f);
+        bow.transform.localScale = new Vector3(0.16f, 0.16f, 0.05f);
+        Collider bc = bow.GetComponent<Collider>();
+        if (bc != null) Destroy(bc);
+        bow.GetComponent<Renderer>().sharedMaterial = keyMaterial;
+
+        GameObject tooth = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        tooth.name = "Tooth";
+        tooth.transform.SetParent(key.transform, false);
+        tooth.transform.localPosition = new Vector3(0.13f, -0.07f, 0f);
+        tooth.transform.localScale = new Vector3(0.06f, 0.12f, 0.05f);
+        Collider tc = tooth.GetComponent<Collider>();
+        if (tc != null) Destroy(tc);
+        tooth.GetComponent<Renderer>().sharedMaterial = keyMaterial;
+
+        keys.Add(key.transform);
+    }
+
+    void WakeChasersFromKey(Vector3 pos)
+    {
+        for (int i = 0; i < chasers.Count; i++)
+        {
+            MazeChaser c = chasers[i];
+            if (c != null && Vector3.Distance(c.transform.position, pos) < 16f)
+                c.HearNoise(pos, 4f);
+        }
     }
 
     void RebuildCoins(Vector3 spawnPos)
@@ -3531,6 +3708,7 @@ Vector3 PickSpawnCell()
         if (hurtFloat > 0f) hurtFloat -= Time.deltaTime;
         if (invulnTimer > 0f) invulnTimer -= Time.deltaTime;
         if (trapTriggerFlash > 0f) trapTriggerFlash -= Time.deltaTime;
+        if (keyLockToastCd > 0f) keyLockToastCd -= Time.deltaTime;
         UpdateSkillTimers();
         UpdatePlayerTint();
         AnimateExitFx();
@@ -3578,7 +3756,12 @@ Vector3 PickSpawnCell()
 
 
         Elapsed += Time.deltaTime;
-        UpdateChaserPressure();
+        graceTimer -= Time.deltaTime;
+        float chaseScale = graceTimer > 0f ? 0f : 1f;
+        for (int i = 0; i < chasers.Count; i++)
+        {
+            if (chasers[i] != null) chasers[i].SpeedScale = chaseScale;
+        }
 
         for (int i = coins.Count - 1; i >= 0; i--)
         {
@@ -3589,6 +3772,15 @@ Vector3 PickSpawnCell()
             float bob = baseY + Mathf.Sin(Time.time * 2.2f + i) * 0.12f;
             Vector3 p = c.position;
             c.position = new Vector3(p.x, bob, p.z);
+        }
+
+        for (int i = keys.Count - 1; i >= 0; i--)
+        {
+            Transform k = keys[i];
+            if (k == null) { keys.RemoveAt(i); continue; }
+            k.Rotate(0f, 90f * Time.deltaTime, 0f, Space.World);
+            Vector3 kp = k.position;
+            k.position = new Vector3(kp.x, 0.78f + Mathf.Sin(Time.time * 2.6f + i * 1.7f) * 0.10f, kp.z);
         }
 
         if (player != null)
@@ -3618,6 +3810,33 @@ Vector3 PickSpawnCell()
                 }
             }
 
+            for (int i = keys.Count - 1; i >= 0; i--)
+            {
+                Transform k = keys[i];
+                if (k == null) { keys.RemoveAt(i); continue; }
+                Vector3 kp = k.position;
+                float dx = kp.x - pp.x;
+                float dz = kp.z - pp.z;
+                float dy = kp.y - pp.y;
+                if (dx * dx + dz * dz < 1.6f * 1.6f && Mathf.Abs(dy) < 1.6f)
+                {
+                    Vector3 keyPos = kp;
+                    keys.RemoveAt(i);
+                    Destroy(k.gameObject);
+                    keysCollected++;
+                    pickupFlash = 0.8f;
+                    if (keysCollected == 1 && !keyWakeDone)
+                    {
+                        keyWakeDone = true;
+                        WakeChasersFromKey(keyPos);
+                    }
+                    if (keysCollected >= KeysNeeded)
+                        ShowSkillToast("两把钥匙到手 · 出口已解锁", 2.4f);
+                    else
+                        ShowSkillToast("钥匙 " + keysCollected + " / " + KeysNeeded + " · 还差一把", 1.8f);
+                }
+            }
+
             Vector3 fieldGoal = pp;
             bool haveAlert = false;
             for (int i = 0; i < chasers.Count; i++)
@@ -3631,10 +3850,21 @@ Vector3 PickSpawnCell()
 
             if (IsPlaying && exitMarker != null && Vector3.Distance(pp, exitDoorPos) < 1.9f)
             {
-                IsPlaying = false;
-                HasWon = true;
-                player.controllable = false;
-                return;
+                if (keysCollected < KeysNeeded)
+                {
+                    if (keyLockToastCd <= 0f)
+                    {
+                        keyLockToastCd = 3f;
+                        ShowSkillToast("门锁着 · 还差 " + (KeysNeeded - keysCollected) + " 把", 1.8f);
+                    }
+                }
+                else
+                {
+                    IsPlaying = false;
+                    HasWon = true;
+                    player.controllable = false;
+                    return;
+                }
             }
         }
 
@@ -3680,7 +3910,6 @@ Vector3 PickSpawnCell()
     }
 
     // ===================== v4.1 HUD =====================
-    private GUIStyle hudClockSmStyle;
     private GUIStyle hudValueStyle;
     private GUIStyle hudLabelStyle;
     private GUIStyle hudSmallStyle;
@@ -3825,7 +4054,7 @@ Vector3 PickSpawnCell()
 
     void EnsureHudLayout(float s)
     {
-        if (hudClockSmStyle != null && Mathf.Abs(hudScale - s) < 0.0005f && hudScreenW == Screen.width && hudScreenH == Screen.height) return;
+        if (hudValueStyle != null && Mathf.Abs(hudScale - s) < 0.0005f && hudScreenW == Screen.width && hudScreenH == Screen.height) return;
         hudScale = s;
         hudScreenW = Screen.width;
         hudScreenH = Screen.height;
@@ -3833,7 +4062,6 @@ Vector3 PickSpawnCell()
         hudTexCache.Clear();
         if (hudHeartTex != null) { Object.Destroy(hudHeartTex); hudHeartTex = null; }
 
-        hudClockSmStyle = HudStyle(Mathf.RoundToInt(48f * s), FontStyle.Bold, TextAnchor.MiddleRight);
         hudValueStyle = HudStyle(Mathf.RoundToInt(33f * s), FontStyle.Bold, TextAnchor.MiddleLeft);
         hudLabelStyle = HudStyle(Mathf.RoundToInt(19f * s), FontStyle.Normal, TextAnchor.MiddleLeft);
         hudSmallStyle = HudStyle(Mathf.RoundToInt(22f * s), FontStyle.Bold, TextAnchor.MiddleLeft);
@@ -3908,29 +4136,6 @@ Vector3 PickSpawnCell()
             GUI.DrawTexture(new Rect(x, y, fw, h), fill);
         }
     }
-
-    void DrawClockIcon(Rect r, Color color)
-    {
-        int d = Mathf.Max(4, Mathf.RoundToInt(r.width));
-        int x = Mathf.RoundToInt(r.x);
-        int y = Mathf.RoundToInt(r.y);
-        float sc = Mathf.Max(0.5f, hudScale);
-
-        GUI.DrawTexture(new Rect(x, y, d, d),
-            HudRoundTex(d, d, d / 2, new Color(color.r, color.g, color.b, 0.12f), Color.clear, 0f));
-        GUI.DrawTexture(new Rect(x, y, d, d),
-            HudRoundTex(d, d, d / 2, Color.clear, new Color(color.r, color.g, color.b, 0.95f), Mathf.Max(1.5f, 2.6f * sc)));
-
-        float ccx = x + d * 0.5f;
-        float ccy = y + d * 0.5f;
-        float hand = Mathf.Max(1.5f, 2.6f * sc);
-        GUI.color = new Color(color.r, color.g, color.b, 0.95f);
-        GUI.DrawTexture(new Rect(ccx - hand * 0.5f, ccy - d * 0.26f, hand, d * 0.26f), white);
-        GUI.DrawTexture(new Rect(ccx - hand * 0.5f, ccy - hand * 0.5f, d * 0.18f, hand), white);
-        GUI.DrawTexture(new Rect(ccx - hand * 0.5f, ccy - hand * 0.5f, hand, hand), white);
-        GUI.color = Color.white;
-    }
-
 
     int PlayerLayer()
     {
@@ -4261,7 +4466,7 @@ Vector3 PickSpawnCell()
         GUIStyle mid = HudStyle(Mathf.RoundToInt(22f * s), FontStyle.Normal, TextAnchor.MiddleCenter);
         GUIStyle hint = HudStyle(Mathf.RoundToInt(20f * s), FontStyle.Bold, TextAnchor.MiddleCenter);
 
-        string title = HasWon ? "逃出来了" : (LoseReason == LoseCause.Caught ? "被追猎者抓住了" : "时间到");
+        string title = HasWon ? "逃出来了" : "被追猎者抓住了";
         HudText(new Rect(panel.x, panel.y + 30f * s, panel.width, 60f * s), title, big, accent);
 
         int sec = Mathf.Max(0, Mathf.FloorToInt(Elapsed));
@@ -4285,29 +4490,15 @@ Vector3 PickSpawnCell()
         float sw = Screen.width;
         float bh = Screen.height;
 
+        // —— 顶部中央：钥匙进度（原时钟位） ——
+        string keyText = "钥匙 " + keysCollected + " / " + KeysNeeded;
+        Color keyProgressColor = keysCollected >= KeysNeeded
+            ? new Color(0.35f, 1f, 0.85f)
+            : new Color(0.55f, 0.88f, 1f);
+        HudText(new Rect(cx - 160f * s, 14f * s, 320f * s, 44f * s),
+            keyText, hudBigTitleStyle, keyProgressColor);
 
 
-        int secs = Mathf.FloorToInt(Mathf.Max(0f, Elapsed));
-        string clock = (secs / 60).ToString() + ":" + (secs % 60).ToString("00");
-
-        Color timeColor = Color.white;
-        bool timeDanger = false;
-        float timePulse = 0f;
-        Color timeAccent = timeColor;
-
-        float digW = hudClockSmStyle.CalcSize(new GUIContent("0:00")).x;
-        float iconD = 28f * s;
-        float clockW = iconD + 7f * s + digW;
-        float clockX = (sw - clockW) * 0.5f;
-        Rect clockIcon = new Rect(clockX, 12f * s + (60f * s - iconD) * 0.5f, iconD, iconD);
-        Rect digits = new Rect(clockIcon.xMax + 7f * s, 12f * s, digW, 60f * s);
-        if (timeDanger)
-        {
-            HudBox(new Rect(clockX - 8f * s, digits.y + 4f * s, clockW + 16f * s, digits.height - 8f * s),
-                   16f * s, Color.clear, new Color(1f, 0.36f, 0.32f, 0.18f + 0.40f * timePulse), Mathf.Max(1f, 1.5f * s), false);
-        }
-        DrawClockIcon(clockIcon, timeAccent);
-        HudText(digits, clock, hudClockSmStyle, timeAccent);
 
         if (powerOn || fuelCarried > 0)
         {
@@ -4315,8 +4506,8 @@ Vector3 PickSpawnCell()
                 ? "供电 " + Mathf.CeilToInt(Mathf.Max(0f, powerTimer)) + "s"
                 : "燃料 x" + fuelCarried;
             Color pc = powerOn ? new Color(1f, 0.88f, 0.48f) : new Color(1f, 0.64f, 0.38f);
-            float pw = digW + 72f * s;
-            HudText(new Rect(cx - pw * 0.5f, digits.y + digits.height + 3f * s, pw, 26f * s),
+            float pw = 220f * s;
+            HudText(new Rect(cx - pw * 0.5f, 75f * s, pw, 26f * s),
                 pwr, hudCenterStyle, pc);
         }
 
